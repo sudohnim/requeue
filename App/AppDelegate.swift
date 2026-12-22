@@ -90,12 +90,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return main
     }
 
+    /// Test windows never take the keyboard from the active app.
     private func openForTest() {
         guard Preferences.home != nil else { return }
-        switch ProcessInfo.processInfo.environment["REQUEUE_OPEN"] {
-        case "shelf": shelf.open()
+        let options = ProcessInfo.processInfo.environment
+        if options["REQUEUE_DARK"] != nil { NSApp.appearance = NSAppearance(named: .darkAqua) }
+        switch options["REQUEUE_OPEN"] {
+        case "shelf": shelf.open(focus: false)
         case let rect? where rect.hasPrefix("{"): capture.begin(selecting: NSRectFromString(rect))
-        case "settings": settings.open()
+        case "settings": settings.open(focus: false)
         default: break
         }
     }

@@ -11,6 +11,7 @@ enum Paster {
             NSSound.beep()
             return
         }
+        guard Preferences.board === NSPasteboard.general else { return }
         guard AXIsProcessTrusted() else {
             if !asked { ask() }
             return

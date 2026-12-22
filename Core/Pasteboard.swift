@@ -65,6 +65,11 @@ extension Store {
     }
 }
 
+/// The allocator keeps large freed blocks. This gives them back once the work is done.
+public func trimMemory() {
+    DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1) { malloc_zone_pressure_relief(nil, 0) }
+}
+
 /// macOS sends no event for a copy, so this reads one counter four times a second.
 public final class Watcher {
     public var paused = false {
@@ -75,7 +80,8 @@ public final class Watcher {
 
     private let board: NSPasteboard
     private let store: Store
-    private let work = DispatchQueue(label: "requeue.watch", qos: .utility)
+    private let settle: TimeInterval = 0.08
+    private let work = DispatchQueue(label: "requeue.watch", qos: .utility, autoreleaseFrequency: .workItem)
     private var seen: Int
     private var timer: Timer?
 
@@ -93,16 +99,29 @@ public final class Watcher {
     }
 
     public func check() {
-        let count = board.changeCount
-        guard count != seen else { return }
-        seen = count
+        guard board.changeCount != seen else { return }
+        seen = board.changeCount
         let source = NSWorkspace.shared.frontmostApplication
         if paused || source?.bundleIdentifier.map(ignored.contains) == true { return }
-        guard let clip = readClip(board, app: source?.localizedName ?? "") else { return }
-        work.async { [store, failed] in
-            do { try store.add(clip) } catch { failed?(error) }
+        read(after: settle, app: source?.localizedName ?? "", tries: 4)
+    }
+
+    /// The counter moves when an app clears the pasteboard, before the app writes the
+    /// content and the private marks. So this waits, and it tries again if nothing is there.
+    private func read(after delay: TimeInterval, app: String, tries: Int) {
+        let count = seen
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self, !self.paused, self.board.changeCount == count else { return }
+            if self.board.types?.isEmpty != false {
+                if tries > 1 { self.read(after: 0.25, app: app, tries: tries - 1) }
+                return
+            }
+            guard let clip = readClip(self.board, app: app) else { return }
+            self.work.async { [store = self.store, failed = self.failed] in
+                do { try store.add(clip) } catch { failed?(error) }
+                if clip.image != nil { trimMemory() }
+            }
         }
     }
 
-    public func wait() { work.sync {} }
 }

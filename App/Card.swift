@@ -41,6 +41,12 @@ final class CardView: NSView {
         return true
     }
 
+    override func accessibilityPerformShowMenu() -> Bool {
+        select?()
+        contextMenu?()?.popUp(over: self, y: 40)
+        return true
+    }
+
     private var pill: NSRect { NSRect(x: bounds.maxX - 12 - 66, y: bounds.maxY - 12 - 26, width: 66, height: 26) }
 
     override func mouseDown(with event: NSEvent) {
@@ -144,7 +150,7 @@ final class CardView: NSView {
             x += 15
         }
         let small = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
-        let app = item.kind == .image && item.width > 0 ? "\(item.app)  \(item.width) × \(item.height)" : item.app
+        let app = item.kind == .image && !selected ? "\(item.app)  \(item.width) × \(item.height)" : item.app
         text(app, NSRect(x: x, y: line.minY, width: line.maxX - x - 68, height: 16), small, Theme.mute)
         if selected {
             Theme.ink.setFill()

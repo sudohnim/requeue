@@ -86,30 +86,33 @@ func classifies(text: String, kind: Kind) {
     }
 }
 
-@Test func watcherStoresCopiesAndSkipsPrivateOnes() throws {
+@MainActor @Test func watcherStoresCopiesAndSkipsPrivateOnes() async throws {
     let (store, _) = try makeStore()
     let board = NSPasteboard.withUniqueName()
     defer { board.releaseGlobally() }
     let watcher = Watcher(store: store, board: board)
-    func copy(_ text: String, extra: String? = nil) {
+    func copy(_ text: String, mark: String? = nil, gap: Int = 0) async throws {
         board.clearContents()
-        board.setString(text, forType: .string)
-        if let extra { board.setData(Data(), forType: .init(extra)) }
         watcher.check()
-        watcher.wait()
+        try await Task.sleep(for: .milliseconds(gap))
+        board.setString(text, forType: .string)
+        watcher.check()
+        if let mark { board.setData(Data(), forType: .init(mark)) }
+        try await Task.sleep(for: .milliseconds(500))
     }
-    copy("hello")
-    copy("hunter2", extra: "org.nspasteboard.ConcealedType")
+    try await copy("hello")
+    try await copy("slow app", gap: 200)
+    try await copy("hunter2", mark: "org.nspasteboard.ConcealedType")
     watcher.paused = true
-    copy("while paused")
+    try await copy("while paused")
     watcher.paused = false
-    #expect(try store.items().map(\.body) == ["hello"])
+    #expect(try store.items().map(\.body) == ["slow app", "hello"])
 
-    try store.write(store.items()[0], to: board)
+    try store.write(store.items()[1], to: board)
     watcher.check()
-    watcher.wait()
+    try await Task.sleep(for: .milliseconds(300))
     #expect(board.string(forType: .string) == "hello")
-    #expect(try store.items().count == 1)
+    #expect(try store.items().map(\.body) == ["hello", "slow app"])
 }
 
 @Test func imagesAndFilesRoundTrip() throws {

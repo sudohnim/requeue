@@ -214,6 +214,7 @@ final class Capture {
             return
         }
         run += 1
+        Task.detached(priority: .userInitiated) { Reader.warm() }
         for screen in NSScreen.screens {
             let panel = OverlayPanel(screen.frame, level: 0)
             let view = SelectionView(frame: NSRect(origin: .zero, size: screen.frame.size))
@@ -223,11 +224,17 @@ final class Capture {
             panel.orderFrontRegardless()
             overlays.append(panel)
         }
+        if let test {
+            // One second stands in for the time that a person needs to drag.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [self] in
+                (overlays.first?.contentView as? SelectionView)?.finish(test)
+            }
+            return
+        }
         let mouse = NSEvent.mouseLocation
         let first = overlays.first { $0.frame.contains(mouse) } ?? overlays.first
         first?.makeKeyAndOrderFront(nil)
         first?.makeFirstResponder(first?.contentView)
-        if let test { (first?.contentView as? SelectionView)?.finish(test) }
     }
 
     func dismiss() {
@@ -239,6 +246,7 @@ final class Capture {
         bar = nil
         pills = []
         NSCursor.arrow.set()
+        trimMemory()
     }
 
     private static var asked = false
@@ -256,7 +264,9 @@ final class Capture {
         for other in overlays where other !== panel { other.orderOut(nil) }
         overlays = [panel]
         panel.ignoresMouseEvents = true
-        panel.resignKey()
+        // This returns the keyboard to the active app while the result still shows.
+        panel.orderOut(nil)
+        panel.orderFrontRegardless()
         NSCursor.arrow.set()
         let id = run, start = ContinuousClock.now
         Task { @MainActor in
@@ -405,7 +415,7 @@ final class Capture {
                 add(id, group.name, group.color)
             })
         choosing = true
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.isFlipped ? button.bounds.maxY + 6 : -6), in: button)
+        menu.popUp(over: button, y: button.bounds.height + 6)
         choosing = false
         quiet = Date(timeIntervalSinceNow: 1.8)
     }

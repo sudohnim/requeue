@@ -139,7 +139,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         self.recording = recording
     }
 
-    func open() {
+    func open(focus: Bool = true) {
         if window == nil {
             let window = NSWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 440, height: 380),
@@ -152,6 +152,10 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
             self.window = window
             fill()
             window.center()
+        }
+        guard focus else {
+            window?.orderFrontRegardless()
+            return
         }
         NSApp.activate()
         window?.makeKeyAndOrderFront(nil)
@@ -242,7 +246,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
                     button.title = Self.ignoredTitle()
                 })
         }
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.maxY + 4), in: button)
+        menu.popUp(over: button, y: button.bounds.height + 4)
     }
 
     private func deleteAll() {

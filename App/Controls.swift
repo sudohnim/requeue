@@ -132,6 +132,16 @@ final class ActionItem: NSMenuItem {
     @objc private func fire() { act() }
 }
 
+extension NSMenu {
+    /// Opens at `y` below the top of the view, or higher when the screen has no room below.
+    func popUp(over view: NSView, y: CGFloat) {
+        guard let window = view.window, let screen = window.screen else { return }
+        let top = window.convertPoint(toScreen: view.convert(NSPoint(x: 0, y: view.isFlipped ? y : view.bounds.maxY - y), to: nil))
+        let point = NSPoint(x: top.x, y: max(top.y, screen.frame.minY + size.height + 8))
+        popUp(positioning: nil, at: view.convert(window.convertPoint(fromScreen: point), from: nil), in: view)
+    }
+}
+
 func askForName(_ title: String, _ value: String = "") -> String? {
     let alert = NSAlert()
     alert.messageText = title

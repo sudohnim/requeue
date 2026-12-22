@@ -164,7 +164,7 @@ final class Shelf: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollection
         panel.isVisible && !closing ? close() : open()
     }
 
-    func open() {
+    func open(focus: Bool = true) {
         let start = ContinuousClock.now
         let mouse = NSEvent.mouseLocation
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? .main else { return }
@@ -182,7 +182,7 @@ final class Shelf: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollection
         panel.alphaValue = 0
         glass.layoutSubtreeIfNeeded()
         scroll.contentView.scroll(to: .zero)
-        panel.makeKeyAndOrderFront(nil)
+        focus ? panel.makeKeyAndOrderFront(nil) : panel.orderFrontRegardless()
         focusSearch()
         panel.displayIfNeeded()
         NSAnimationContext.runAnimationGroup {
@@ -203,6 +203,7 @@ final class Shelf: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollection
         cards.reloadData()
         thumbnails.removeAllObjects()
         endNaming()
+        trimMemory()
         next?()
     }
 
@@ -297,7 +298,10 @@ final class Shelf: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollection
         let field = NSTextField(string: group?.name ?? "")
         field.placeholderString = "Group name"
         field.font = .systemFont(ofSize: 13, weight: .medium)
-        field.bezelStyle = .roundedBezel
+        field.isBordered = false
+        field.focusRingType = .none
+        field.drawsBackground = false
+        field.cell?.isScrollable = true
         field.delegate = self
         field.widthAnchor.constraint(equalToConstant: 130).isActive = true
         naming = field
@@ -310,6 +314,7 @@ final class Shelf: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollection
             tabs.insertView(field, at: tabs.views.count - 1, in: .center)
         }
         panel.makeFirstResponder(field)
+        (field.currentEditor() as? NSTextView)?.insertionPointColor = Theme.coral
     }
 
     private func endNaming(save: Bool = false) {
@@ -332,7 +337,9 @@ final class Shelf: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollection
 
     private func focusSearch() {
         panel.makeFirstResponder(search)
-        (search.currentEditor() as? NSTextView)?.insertionPointColor = Theme.coral
+        guard let editor = search.currentEditor() as? NSTextView else { return }
+        editor.insertionPointColor = Theme.coral
+        editor.setSelectedRange(NSRange(location: editor.string.utf16.count, length: 0))
     }
 
     // MARK: Actions
