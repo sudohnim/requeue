@@ -1,0 +1,502 @@
+import AppKit
+import RequeueCore
+
+private final class ShelfPanel: NSPanel {
+    var command: ((NSEvent) -> Bool)?
+    override var canBecomeKey: Bool { true }
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        command?(event) == true || super.performKeyEquivalent(with: event)
+    }
+}
+
+/// The clipboard history. It slides up from the bottom edge and never activates the app.
+final class Shelf: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollectionViewDataSource, NSCollectionViewDelegate {
+    private static let height: CGFloat = 316
+    private static let inset: CGFloat = 12
+    private static let page = 100
+
+    private let store: Store
+    private let capture: () -> Void
+    private let panel: ShelfPanel
+    private let glass = NSVisualEffectView()
+    private let search = NSTextField()
+    private let tabs = NSStackView()
+    private let tools = NSStackView()
+    private let scroll = NSScrollView()
+    private let cards = NSCollectionView()
+    private let empty = NSStackView()
+    private let emptyTitle = NSTextField(labelWithString: "")
+    private let emptyHint = NSTextField(labelWithString: "")
+    private var pin: PillButton!
+
+    private var items: [Item] = []
+    private var groups: [Group] = []
+    private var filter = Filter.all
+    private var index = 0
+    private var complete = false
+    private var closing = false
+    private var naming: NSTextField?
+    private let thumbnails = NSCache<NSString, NSImage>()
+
+    init(store: Store, capture: @escaping () -> Void) {
+        self.store = store
+        self.capture = capture
+        panel = ShelfPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 1200, height: Self.height),
+            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        super.init()
+        thumbnails.countLimit = 24
+        build()
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(storeChanged), name: Store.changed, object: nil)
+    }
+
+    // MARK: Layout
+
+    private func build() {
+        panel.level = .popUpMenu
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+        panel.animationBehavior = .none
+        panel.delegate = self
+        panel.command = { [weak self] in self?.handle($0) ?? false }
+        panel.setAccessibilityLabel("Clipboard history")
+
+        glass.material = .popover
+        glass.state = .active
+        glass.blendingMode = .behindWindow
+        let mask = NSImage(size: NSSize(width: 49, height: 49), flipped: false) {
+            NSBezierPath(roundedRect: $0, xRadius: 24, yRadius: 24).fill()
+            return true
+        }
+        mask.capInsets = NSEdgeInsets(top: 24, left: 24, bottom: 24, right: 24)
+        mask.resizingMode = .stretch
+        glass.maskImage = mask
+        panel.contentView = glass
+        let tint = NSBox(frame: glass.bounds)
+        tint.boxType = .custom
+        tint.borderWidth = 0
+        tint.fillColor = Theme.glass
+        tint.autoresizingMask = [.width, .height]
+        glass.addSubview(tint)
+
+        let glassIcon = NSImageView(image: Theme.symbol("magnifyingglass", 15))
+        glassIcon.contentTintColor = Theme.mute
+        search.isBordered = false
+        search.drawsBackground = false
+        search.focusRingType = .none
+        search.font = .systemFont(ofSize: 15)
+        search.placeholderString = "Search"
+        search.delegate = self
+        search.cell?.isScrollable = true
+        search.setAccessibilityLabel("Search clipboard")
+        let find = NSStackView(views: [glassIcon, search])
+        find.spacing = 9
+
+        tabs.spacing = 4
+        tools.spacing = 2
+        pin = PillButton("Pin", image: Theme.symbol("pin", 15), icon: NSSize(width: 34, height: 34)) { [weak self] _ in
+            self?.togglePin()
+        }
+        let scan = PillButton(
+            "Copy from screen", image: Theme.symbol("text.viewfinder", 16), icon: NSSize(width: 34, height: 34)
+        ) { [weak self] _ in
+            self?.close { self?.capture() }
+        }
+        tools.setViews([pin, scan], in: .trailing)
+
+        let layout = NSCollectionViewFlowLayout()
+        layout.scrollDirection = .horizontal
+        layout.itemSize = NSSize(width: CardView.size.width, height: CardView.size.height)
+        layout.minimumLineSpacing = 8
+        layout.sectionInset = NSEdgeInsets(top: 4, left: 19, bottom: 22, right: 19)
+        cards.collectionViewLayout = layout
+        cards.dataSource = self
+        cards.delegate = self
+        cards.backgroundColors = [.clear]
+        cards.register(CardItem.self, forItemWithIdentifier: CardItem.id)
+        scroll.documentView = cards
+        scroll.drawsBackground = false
+        scroll.hasHorizontalScroller = false
+        scroll.hasVerticalScroller = false
+        scroll.horizontalScrollElasticity = .allowed
+        scroll.verticalScrollElasticity = .none
+
+        emptyTitle.font = .systemFont(ofSize: 15, weight: .semibold)
+        emptyHint.font = .systemFont(ofSize: 13)
+        emptyHint.textColor = Theme.mute
+        empty.orientation = .vertical
+        empty.spacing = 4
+        let mascot = NSImageView(image: Octopus.image(84))
+        empty.setViews([mascot, emptyTitle, emptyHint], in: .center)
+        empty.setCustomSpacing(14, after: mascot)
+
+        for view in [find, tabs, tools, scroll, empty] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            glass.addSubview(view)
+        }
+        let fill = tabs.centerXAnchor.constraint(equalTo: glass.centerXAnchor)
+        fill.priority = .defaultHigh
+        NSLayoutConstraint.activate([
+            find.leadingAnchor.constraint(equalTo: glass.leadingAnchor, constant: 24),
+            find.centerYAnchor.constraint(equalTo: glass.topAnchor, constant: 32),
+            find.widthAnchor.constraint(equalToConstant: 240),
+            fill,
+            tabs.centerYAnchor.constraint(equalTo: glass.topAnchor, constant: 32),
+            tabs.leadingAnchor.constraint(greaterThanOrEqualTo: find.trailingAnchor, constant: 16),
+            tabs.trailingAnchor.constraint(lessThanOrEqualTo: tools.leadingAnchor, constant: -16),
+            tools.trailingAnchor.constraint(equalTo: glass.trailingAnchor, constant: -16),
+            tools.centerYAnchor.constraint(equalTo: glass.topAnchor, constant: 32),
+            scroll.topAnchor.constraint(equalTo: glass.topAnchor, constant: 64),
+            scroll.leadingAnchor.constraint(equalTo: glass.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: glass.trailingAnchor),
+            scroll.bottomAnchor.constraint(equalTo: glass.bottomAnchor),
+            empty.centerXAnchor.constraint(equalTo: glass.centerXAnchor),
+            empty.centerYAnchor.constraint(equalTo: scroll.centerYAnchor, constant: -10),
+        ])
+    }
+
+    // MARK: Open and close
+
+    func toggle() {
+        panel.isVisible && !closing ? close() : open()
+    }
+
+    func open() {
+        let start = ContinuousClock.now
+        let mouse = NSEvent.mouseLocation
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? .main else { return }
+        closing = false
+        search.stringValue = ""
+        filter = .all
+        index = 0
+        reloadTabs()
+        reload()
+        let rest = NSRect(
+            x: screen.frame.minX + Self.inset, y: screen.frame.minY + Self.inset,
+            width: screen.frame.width - Self.inset * 2, height: Self.height)
+        let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        panel.setFrame(still ? rest : rest.offsetBy(dx: 0, dy: -60), display: false)
+        panel.alphaValue = 0
+        glass.layoutSubtreeIfNeeded()
+        scroll.contentView.scroll(to: .zero)
+        panel.makeKeyAndOrderFront(nil)
+        focusSearch()
+        panel.displayIfNeeded()
+        NSAnimationContext.runAnimationGroup {
+            $0.duration = 0.22
+            $0.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1)
+            panel.animator().alphaValue = 1
+            if !still { panel.animator().setFrame(rest, display: true) }
+        }
+        if Preferences.home != nil { fputs("shelf open: \(ContinuousClock.now - start)\n", stderr) }
+    }
+
+    func close(then next: (() -> Void)? = nil) {
+        guard panel.isVisible, !closing else { return }
+        closing = true
+        panel.orderOut(nil)
+        closing = false
+        items = []
+        cards.reloadData()
+        thumbnails.removeAllObjects()
+        endNaming()
+        next?()
+    }
+
+    func windowDidResignKey(_ notification: Notification) { close() }
+
+    // MARK: Data
+
+    @objc private func storeChanged() {
+        guard panel.isVisible else { return }
+        let uuid = current?.uuid
+        reloadTabs()
+        reload()
+        if let n = items.firstIndex(where: { $0.uuid == uuid }) { select(n, reveal: false) }
+    }
+
+    private func load<T>(_ work: () throws -> T, or fallback: T) -> T {
+        do { return try work() } catch {
+            NSLog("Requeue: %@", "\(error)")
+            return fallback
+        }
+    }
+
+    private func change(_ work: () throws -> Void) { load(work, or: ()) }
+
+    private var current: Item? { items.indices.contains(index) ? items[index] : nil }
+
+    private func reload() {
+        items = load({ try store.items(filter, matching: search.stringValue, limit: Self.page) }, or: [])
+        complete = items.count < Self.page
+        index = min(index, max(items.count - 1, 0))
+        cards.reloadData()
+        empty.isHidden = !items.isEmpty
+        pin.isHidden = items.isEmpty
+        if items.isEmpty {
+            let searching = !search.stringValue.isEmpty
+            emptyTitle.stringValue = searching ? "No matches" : filter == .all ? "Nothing copied yet" : "Nothing here yet"
+            emptyHint.stringValue =
+                searching ? "Try fewer words." : filter == .all ? "Copy something, and it shows here."
+                : filter == .pinned ? "Press ⌘P on a card to pin it." : "Right-click a card to add it to this group."
+        }
+        updatePin()
+    }
+
+    private func reloadTabs() {
+        guard naming == nil else { return }
+        groups = load({ try store.groups() }, or: [])
+        if case .group(let id) = filter, !groups.contains(where: { $0.id == id }) { filter = .all }
+        var views: [NSView] = [tab("Clipboard", .all), tab("Pinned", .pinned)]
+        for group in groups {
+            let button = tab(group.name, .group(group.id), Theme.dot(group.color))
+            let menu = NSMenu()
+            menu.addItem(ActionItem("Rename…") { [weak self] in self?.name(group) })
+            menu.addItem(ActionItem("Delete Group") { [weak self] in self?.change { try self?.store.deleteGroup(group.id) } })
+            button.menu = menu
+            views.append(button)
+        }
+        views.append(
+            PillButton("New group", image: Theme.symbol("plus", 13), icon: NSSize(width: 32, height: 32), radius: 16) {
+                [weak self] _ in self?.name(nil)
+            })
+        (views.last as! PillButton).tint = Theme.mute
+        tabs.setViews(views, in: .center)
+    }
+
+    private func tab(_ name: String, _ value: Filter, _ image: NSImage? = nil) -> PillButton {
+        let button = PillButton(name, image: image, radius: 16) { [weak self] _ in self?.show(value) }
+        button.selected = filter == value
+        return button
+    }
+
+    private func show(_ value: Filter) {
+        filter = value
+        index = 0
+        reloadTabs()
+        reload()
+        scroll.contentView.scroll(to: .zero)
+        focusSearch()
+    }
+
+    private func nextTab(_ step: Int) {
+        let all: [Filter] = [.all, .pinned] + groups.map { .group($0.id) }
+        let n = all.firstIndex(of: filter) ?? 0
+        show(all[(n + step + all.count) % all.count])
+    }
+
+    // MARK: Group names
+
+    private var renaming: Group?
+
+    private func name(_ group: Group?) {
+        endNaming()
+        let field = NSTextField(string: group?.name ?? "")
+        field.placeholderString = "Group name"
+        field.font = .systemFont(ofSize: 13, weight: .medium)
+        field.bezelStyle = .roundedBezel
+        field.delegate = self
+        field.widthAnchor.constraint(equalToConstant: 130).isActive = true
+        naming = field
+        renaming = group
+        if let group, let n = groups.firstIndex(of: group) {
+            let old = tabs.views[n + 2]
+            tabs.removeView(old)
+            tabs.insertView(field, at: n + 2, in: .center)
+        } else {
+            tabs.insertView(field, at: tabs.views.count - 1, in: .center)
+        }
+        panel.makeFirstResponder(field)
+    }
+
+    private func endNaming(save: Bool = false) {
+        guard let field = naming else { return }
+        let name = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        naming = nil
+        if save, !name.isEmpty {
+            change {
+                if let group = renaming { try store.renameGroup(group.id, name) } else {
+                    filter = .group(try store.addGroup(name))
+                    index = 0
+                }
+            }
+        }
+        reloadTabs()
+        guard panel.isVisible else { return }
+        reload()
+        focusSearch()
+    }
+
+    private func focusSearch() {
+        panel.makeFirstResponder(search)
+        (search.currentEditor() as? NSTextView)?.insertionPointColor = Theme.coral
+    }
+
+    // MARK: Actions
+
+    private func select(_ n: Int, reveal: Bool = true) {
+        guard items.indices.contains(n) else { return }
+        let old = index
+        index = n
+        for i in [old, n] { (cards.item(at: i) as? CardItem)?.card.selected = i == n }
+        updatePin()
+        guard reveal, let frame = cards.layoutAttributesForItem(at: IndexPath(item: n, section: 0))?.frame else { return }
+        cards.scrollToVisible(frame.insetBy(dx: -19, dy: 0))
+    }
+
+    private func updatePin() {
+        let on = current?.pinned == true
+        pin.image = Theme.symbol(on ? "pin.fill" : "pin", 15)
+        pin.tint = on ? Theme.coral : Theme.ink
+        pin.toolTip = on ? "Unpin (⌘P)" : "Pin (⌘P)"
+        pin.setAccessibilityLabel(on ? "Unpin" : "Pin")
+    }
+
+    private func togglePin() {
+        guard let item = current else { return }
+        change { try store.setPinned(item.id, !item.pinned) }
+    }
+
+    private func paste(_ n: Int? = nil, plain: Bool = false) {
+        guard let item = n.map({ items.indices.contains($0) ? items[$0] : nil }) ?? current else { return }
+        close { [store] in Paster.paste(item, from: store, plain: plain) }
+    }
+
+    private func copyItem() {
+        guard let item = current else { return }
+        close { [self] in change { try store.write(item, to: Preferences.board) } }
+    }
+
+    private func delete() {
+        guard let item = current else { return }
+        change { try store.delete(item.id) }
+    }
+
+    private func menu(for item: Item) -> NSMenu {
+        let menu = NSMenu()
+        menu.addItem(ActionItem("Paste", key: "\r") { [weak self] in self?.paste() })
+        menu.items.last?.keyEquivalentModifierMask = []
+        if item.kind != .image, item.kind != .file {
+            menu.addItem(ActionItem("Paste as Plain Text", key: "\r") { [weak self] in self?.paste(plain: true) })
+            menu.items.last?.keyEquivalentModifierMask = .shift
+        }
+        menu.addItem(ActionItem("Copy", key: "c") { [weak self] in self?.copyItem() })
+        menu.addItem(.separator())
+        menu.addItem(ActionItem(item.pinned ? "Unpin" : "Pin", key: "p") { [weak self] in self?.togglePin() })
+        for group in groups {
+            let on = item.group == group.id
+            menu.addItem(
+                ActionItem(on ? "Remove from \(group.name)" : "Add to \(group.name)", image: Theme.dot(group.color)) {
+                    [weak self] in self?.change { try self?.store.setGroup(item.id, on ? nil : group.id) }
+                })
+        }
+        menu.addItem(.separator())
+        menu.addItem(ActionItem("Delete", key: "\u{8}") { [weak self] in self?.delete() })
+        return menu
+    }
+
+    private func handle(_ event: NSEvent) -> Bool {
+        guard naming == nil, event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command else {
+            return false
+        }
+        switch event.charactersIgnoringModifiers {
+        case "p": togglePin()
+        case "\u{7f}": delete()
+        case "c" where (search.currentEditor()?.selectedRange.length ?? 0) == 0: copyItem()
+        case let key? where Int(key).map { (1...9).contains($0) } == true: paste(Int(key)! - 1)
+        default: return false
+        }
+        return true
+    }
+
+    func controlTextDidChange(_ note: Notification) {
+        guard note.object as? NSTextField === search else { return }
+        index = 0
+        reload()
+        scroll.contentView.scroll(to: .zero)
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
+        if control === naming {
+            switch command {
+            case #selector(NSResponder.insertNewline(_:)): endNaming(save: true)
+            case #selector(NSResponder.cancelOperation(_:)): endNaming()
+            default: return false
+            }
+            return true
+        }
+        let caret = textView.selectedRange()
+        switch command {
+        case #selector(NSResponder.moveRight(_:)) where NSMaxRange(caret) == textView.string.utf16.count,
+            #selector(NSResponder.moveDown(_:)):
+            select(index + 1)
+        case #selector(NSResponder.moveLeft(_:)) where index > 0 || textView.string.isEmpty,
+            #selector(NSResponder.moveUp(_:)):
+            select(index - 1)
+        case #selector(NSResponder.insertNewline(_:)):
+            paste(plain: NSApp.currentEvent?.modifierFlags.contains(.shift) == true)
+        case #selector(NSResponder.insertTab(_:)): nextTab(1)
+        case #selector(NSResponder.insertBacktab(_:)): nextTab(-1)
+        case #selector(NSResponder.cancelOperation(_:)):
+            if search.stringValue.isEmpty { close() } else {
+                search.stringValue = ""
+                index = 0
+                reload()
+            }
+        default: return false
+        }
+        return true
+    }
+
+    // MARK: Cards
+
+    func collectionView(_ view: NSCollectionView, numberOfItemsInSection section: Int) -> Int { items.count }
+
+    func collectionView(_ view: NSCollectionView, itemForRepresentedObjectAt path: IndexPath) -> NSCollectionViewItem {
+        let cell = view.makeItem(withIdentifier: CardItem.id, for: path) as! CardItem
+        let item = items[path.item]
+        let card = cell.card
+        card.item = item
+        card.dot = groups.first { $0.id == item.group }?.color
+        card.selected = path.item == index
+        card.select = { [weak self] in self?.select(path.item) }
+        card.paste = { [weak self] in self?.paste() }
+        card.contextMenu = { [weak self] in self?.menu(for: item) }
+        if let blob = item.blob { loadThumbnail(blob, into: card) }
+        return cell
+    }
+
+    func collectionView(
+        _ view: NSCollectionView, willDisplay cell: NSCollectionViewItem, forRepresentedObjectAt path: IndexPath
+    ) {
+        guard !complete, path.item > items.count - 20, let last = items.last else { return }
+        let more = load(
+            { try store.items(filter, matching: search.stringValue, before: last.id, limit: Self.page) }, or: [])
+        complete = more.count < Self.page
+        items += more
+        DispatchQueue.main.async { [self] in
+            let shown = cards.numberOfItems(inSection: 0)
+            guard shown < items.count else { return }
+            cards.insertItems(at: Set((shown..<items.count).map { IndexPath(item: $0, section: 0) }))
+        }
+    }
+
+    private func loadThumbnail(_ blob: String, into card: CardView) {
+        if let image = thumbnails.object(forKey: blob as NSString) {
+            card.thumbnail = image
+            return
+        }
+        let url = store.thumbnail(blob)
+        DispatchQueue.global(qos: .userInitiated).async { [weak self, weak card] in
+            guard let data = try? Data(contentsOf: url), let image = NSImage(data: data) else { return }
+            DispatchQueue.main.async {
+                guard let self, self.panel.isVisible else { return }
+                self.thumbnails.setObject(image, forKey: blob as NSString)
+                if card?.item?.blob == blob { card?.thumbnail = image }
+            }
+        }
+    }
+}

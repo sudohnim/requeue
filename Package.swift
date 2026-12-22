@@ -6,6 +6,9 @@ let package = Package(
     platforms: [.macOS(.v26)],
     targets: [
         .target(name: "RequeueCore", path: "Core", linkerSettings: [.linkedLibrary("sqlite3")]),
+        .executableTarget(
+            name: "Requeue", dependencies: ["RequeueCore"], path: "App",
+            exclude: ["Info.plist", "AppIcon.icns"]),
         .testTarget(name: "RequeueTests", dependencies: ["RequeueCore"], path: "Tests"),
     ],
     swiftLanguageModes: [.v5]

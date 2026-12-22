@@ -1,0 +1,48 @@
+import AppKit
+
+enum Preferences {
+    /// A test run sets this so that it does not touch the real history.
+    static let home = ProcessInfo.processInfo.environment["REQUEUE_HOME"]
+    static let board = ProcessInfo.processInfo.environment["REQUEUE_BOARD"]
+        .map { NSPasteboard(name: .init($0)) } ?? .general
+
+    static let changed = Notification.Name("RequeuePreferencesChanged")
+    static let sizeLimit = 1_000_000_000
+
+    private static let defaults = home == nil ? UserDefaults.standard : UserDefaults(suiteName: "requeue.test")!
+
+    static var folder: URL {
+        home.map { URL(filePath: $0) } ?? URL.applicationSupportDirectory.appending(path: "Requeue")
+    }
+
+    private static func set(_ value: Any?, _ key: String) {
+        defaults.set(value, forKey: key)
+        NotificationCenter.default.post(name: changed, object: nil)
+    }
+
+    private static func shortcut(_ key: String, _ fallback: Shortcut) -> Shortcut {
+        guard let v = defaults.array(forKey: key) as? [Int], v.count == 2 else { return fallback }
+        return Shortcut(code: UInt32(v[0]), modifiers: UInt32(v[1]))
+    }
+
+    static var openShortcut: Shortcut {
+        get { shortcut("openShortcut", .open) }
+        set { set([Int(newValue.code), Int(newValue.modifiers)], "openShortcut") }
+    }
+
+    static var captureShortcut: Shortcut {
+        get { shortcut("captureShortcut", .capture) }
+        set { set([Int(newValue.code), Int(newValue.modifiers)], "captureShortcut") }
+    }
+
+    /// Zero means that items never expire.
+    static var keepDays: Int {
+        get { defaults.object(forKey: "keepDays") as? Int ?? 30 }
+        set { set(newValue, "keepDays") }
+    }
+
+    static var ignoredApps: [String] {
+        get { defaults.stringArray(forKey: "ignoredApps") ?? ["com.apple.keychainaccess", "com.apple.Passwords"] }
+        set { set(newValue, "ignoredApps") }
+    }
+}

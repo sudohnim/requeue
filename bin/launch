@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Build Requeue and start it.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+bin/build
+pkill -x Requeue || true
+open build/Requeue.app
