@@ -46,6 +46,7 @@ enum Theme {
 /// The mascot, on a 32 × 32 grid with the origin at the top left.
 enum Octopus {
     static let eyeLine: CGFloat = 14.2
+    static let edge: CGFloat = 17.43
 
     static func head() -> CGPath {
         let p = CGMutablePath()
@@ -67,6 +68,16 @@ enum Octopus {
             p.addCurve(to: at(3.8, 25.2), control1: at(9.1, 23.2), control2: at(7.6, 25.4))
             p.move(to: at(13.7, 20.5))
             p.addCurve(to: at(9.8, 28.7), control1: at(13.7, 24.7), control2: at(12.9, 27.5))
+        }
+        return p
+    }
+
+    /// The four arm tips that hold the edge in a peek.
+    static func hands() -> CGPath {
+        let p = CGMutablePath()
+        for (x, end) in [(4.38, 19.62), (8.48, 20.86), (23.52, 20.86), (27.62, 19.62)] {
+            let tip = CGRect(x: x - 1.38, y: 15.76, width: 2.76, height: end - 14.38)
+            p.addRoundedRect(in: tip, cornerWidth: 1.38, cornerHeight: 1.38)
         }
         return p
     }

@@ -18,6 +18,8 @@ final class Shelf: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollection
     private let store: Store
     private let capture: () -> Void
     private let panel: ShelfPanel
+    private let perch: NSPanel
+    private let mascot = Peek()
     private let glass = NSVisualEffectView()
     private let search = NSTextField()
     private let tabs = NSStackView()
@@ -44,6 +46,9 @@ final class Shelf: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollection
         panel = ShelfPanel(
             contentRect: NSRect(x: 0, y: 0, width: 1200, height: Self.height),
             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        perch = NSPanel(
+            contentRect: NSRect(origin: .zero, size: Peek.size), styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered, defer: false)
         super.init()
         thumbnails.countLimit = 24
         build()
@@ -61,6 +66,15 @@ final class Shelf: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollection
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
         panel.animationBehavior = .none
         panel.delegate = self
+        perch.level = .popUpMenu + 1
+        perch.isOpaque = false
+        perch.backgroundColor = .clear
+        perch.hasShadow = false
+        perch.ignoresMouseEvents = true
+        perch.collectionBehavior = panel.collectionBehavior
+        perch.animationBehavior = .none
+        perch.contentView?.wantsLayer = true
+        perch.contentView?.layer?.addSublayer(mascot.layer)
         panel.command = { [weak self] in self?.handle($0) ?? false }
         panel.setAccessibilityLabel("Clipboard history")
 
@@ -190,7 +204,12 @@ final class Shelf: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollection
             $0.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1)
             panel.animator().alphaValue = 1
             if !still { panel.animator().setFrame(rest, display: true) }
+        } completionHandler: { [self] in
+            guard panel.isVisible else { return }
+            perch.orderFrontRegardless()
+            mascot.play(after: 0)
         }
+        perch.setFrameOrigin(NSPoint(x: rest.maxX - 40 - Peek.size.width, y: rest.maxY - Peek.grip))
         if Preferences.home != nil { fputs("shelf open: \(ContinuousClock.now - start)\n", stderr) }
     }
 
@@ -198,6 +217,7 @@ final class Shelf: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollection
         guard panel.isVisible, !closing else { return }
         closing = true
         panel.orderOut(nil)
+        perch.orderOut(nil)
         closing = false
         items = []
         cards.reloadData()

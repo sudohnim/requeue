@@ -24,9 +24,7 @@ private final class SelectionView: NSView {
     private let dim = CAShapeLayer()
     private let ring = CAShapeLayer()
     private let marks = CALayer()
-    private let clip = CALayer()
-    private let mascot = CALayer()
-    private let eyes = CALayer()
+    private let mascot = Peek()
     private var start = NSPoint.zero
     private let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
 
@@ -38,7 +36,7 @@ private final class SelectionView: NSView {
         ring.fillColor = nil
         ring.lineWidth = 2
         ring.strokeColor = .white
-        for layer in [dim, ring, marks, clip] { self.layer?.addSublayer(layer) }
+        for layer in [dim, ring, marks, mascot.layer] { self.layer?.addSublayer(layer) }
         update()
         addTrackingArea(
             NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeAlways, .inVisibleRect], owner: self))
@@ -134,65 +132,12 @@ private final class SelectionView: NSView {
         ring.strokeColor = .white
     }
 
-    /// The octopus looks over the edge of the selection, blinks once, and sinks.
     func peek(after delay: TimeInterval) {
         guard selection.width >= 90 else { return }
-        let size = CGSize(width: 52, height: 30)
-        if clip.sublayers == nil { build(size) }
         let above = selection.maxY + 2
-        let room = above + size.height <= bounds.maxY
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        clip.frame = CGRect(
-            x: selection.maxX - 18 - size.width, y: room ? above : selection.minY, width: size.width, height: size.height)
-        CATransaction.commit()
-
-        let rise = CAKeyframeAnimation(keyPath: still ? "opacity" : "transform.translation.y")
-        rise.values = still ? [0, 1, 1, 0] : [size.height, 0, 0, size.height]
-        rise.keyTimes = [0, 0.2, 0.9, 1]
-        rise.timingFunctions = [
-            CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1), .init(name: .linear), .init(name: .easeIn),
-        ]
-        rise.duration = 1.7
-        rise.beginTime = CACurrentMediaTime() + delay
-        rise.fillMode = .backwards
-        mascot.add(rise, forKey: "peek")
-        guard !still else { return }
-        let blink = CAKeyframeAnimation(keyPath: "transform.scale.y")
-        blink.values = [1, 0.1, 1]
-        blink.duration = 0.18
-        blink.beginTime = CACurrentMediaTime() + delay + 0.8
-        eyes.add(blink, forKey: "blink")
-    }
-
-    private func build(_ size: CGSize) {
-        clip.masksToBounds = true
-        clip.isGeometryFlipped = true
-        mascot.frame = CGRect(origin: .zero, size: size)
-        // At rest the mascot sits below the edge, so nothing shows between peeks.
-        mascot.transform = CATransform3DMakeTranslation(0, size.height, 0)
-        clip.addSublayer(mascot)
-        let scale = size.width / 32
-        let grid = CALayer()
-        grid.anchorPoint = .zero
-        grid.bounds = CGRect(x: 0, y: 0, width: 32, height: 32)
-        grid.position = .zero
-        grid.transform = CATransform3DMakeScale(scale, scale, 1)
-        mascot.addSublayer(grid)
-        eyes.bounds = grid.bounds
-        eyes.anchorPoint = CGPoint(x: 0.5, y: Octopus.eyeLine / 32)
-        eyes.position = CGPoint(x: 16, y: Octopus.eyeLine)
-        let dark = NSColor(hex: "#2A1410").cgColor
-        for (path, color, parent) in [
-            (Octopus.head(), Theme.coral.cgColor, grid), (Octopus.eyes(), dark, eyes), (Octopus.glints(), .white, eyes),
-        ] {
-            let shape = CAShapeLayer()
-            shape.path = path
-            shape.fillColor = color
-            shape.contentsScale = (window?.backingScaleFactor ?? 2) * scale
-            parent.addSublayer(shape)
-        }
-        grid.addSublayer(eyes)
+        let room = above + Peek.size.height - Peek.grip <= bounds.maxY
+        mascot.place(x: selection.maxX - 18, y: room ? above : selection.minY)
+        mascot.play(after: delay)
     }
 }
 
