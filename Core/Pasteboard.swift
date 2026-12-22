@@ -34,12 +34,11 @@ public func readClip(_ board: NSPasteboard, app: String) -> Clip? {
         }
         return clip
     }
-    for type in [NSPasteboard.PasteboardType.png, .tiff] where types.contains(type) {
-        if let data = board.data(forType: type), data.count <= imageLimit {
-            return Clip(kind: .image, body: "", app: app, image: data)
-        }
-    }
-    return nil
+    // macOS offers a TIFF for each PNG, so a PNG above the limit must not fall through to it.
+    guard let type = [NSPasteboard.PasteboardType.png, .tiff].first(where: types.contains),
+        let data = board.data(forType: type), data.count <= imageLimit
+    else { return nil }
+    return Clip(kind: .image, body: "", app: app, image: data)
 }
 
 extension Store {
@@ -123,5 +122,4 @@ public final class Watcher {
             }
         }
     }
-
 }

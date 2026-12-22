@@ -13,11 +13,12 @@ final class CardItem: NSCollectionViewItem {
 
 /// One drawn view per card, so a full shelf stays small in memory.
 final class CardView: NSView {
-    static let size = NSSize(width: 220, height: 222)
+    static let size = NSSize(width: 220, height: 208)
     private static let footer: CGFloat = 42
+    private static let header: CGFloat = 30
 
     var item: Item? { didSet { refresh() } }
-    var dot: String? { didSet { needsDisplay = true } }
+    var group: Group? { didSet { needsDisplay = true } }
     var selected = false { didSet { refresh() } }
     var thumbnail: NSImage? { didSet { needsDisplay = true } }
     var select: (() -> Void)?
@@ -89,7 +90,17 @@ final class CardView: NSView {
 
         NSGraphicsContext.saveGraphicsState()
         shape.addClip()
-        let content = NSRect(x: box.minX, y: box.minY, width: box.width, height: box.height - Self.footer)
+        var content = NSRect(x: box.minX, y: box.minY, width: box.width, height: box.height - Self.footer)
+        if let group {
+            let (band, rest) = content.divided(atDistance: Self.header, from: .minYEdge)
+            let color = NSColor(hex: group.color)
+            color.setFill()
+            band.fill()
+            text(
+                group.name, NSRect(x: band.minX + 15, y: band.minY + 7, width: band.width - 30, height: 17),
+                .systemFont(ofSize: 13, weight: .semibold), color.onTop)
+            content = rest
+        }
         let inset = content.insetBy(dx: 15, dy: 14)
         switch item.kind {
         case .text:
@@ -102,12 +113,11 @@ final class CardView: NSView {
             let color = NSColor(hex: hex)
             color.setFill()
             content.fill()
-            let bright = color.redComponent * 0.299 + color.greenComponent * 0.587 + color.blueComponent * 0.114 > 0.6
             text(
                 hex, NSRect(x: inset.minX, y: content.maxY - 38, width: inset.width, height: 26),
-                .systemFont(ofSize: 20, weight: .semibold), bright ? NSColor(hex: "#17181A") : .white)
+                .systemFont(ofSize: 20, weight: .semibold), color.onTop)
         case .link:
-            let well = NSRect(x: content.minX, y: content.minY, width: content.width, height: 101)
+            let well = NSRect(x: content.minX, y: content.minY, width: content.width, height: content.height - 59)
             Theme.well.setFill()
             well.fill()
             symbol("link", 30, well)
@@ -120,10 +130,12 @@ final class CardView: NSView {
                 .systemFont(ofSize: 12), Theme.mute)
         case .file:
             let path = item.body.split(separator: "\n").first.map(String.init) ?? ""
+            let icon: CGFloat = group == nil ? 72 : 56
+            let top = content.minY + (group == nil ? 22 : 14)
             NSWorkspace.shared.icon(forFile: path).draw(
-                in: NSRect(x: content.midX - 36, y: content.minY + 22, width: 72, height: 72))
+                in: NSRect(x: content.midX - icon / 2, y: top, width: icon, height: icon))
             text(
-                item.title, NSRect(x: inset.minX, y: content.minY + 110, width: inset.width, height: 40),
+                item.title, NSRect(x: inset.minX, y: top + icon + (group == nil ? 16 : 8), width: inset.width, height: 40),
                 .systemFont(ofSize: 14, weight: .medium), Theme.ink, lines: true, align: .center)
         case .image:
             Theme.well.setFill()
@@ -143,15 +155,9 @@ final class CardView: NSView {
         NSGraphicsContext.restoreGraphicsState()
 
         let line = NSRect(x: box.minX + 15, y: box.maxY - Self.footer + 13, width: box.width - 30, height: 16)
-        var x = line.minX
-        if let dot {
-            NSColor(hex: dot).setFill()
-            NSBezierPath(ovalIn: NSRect(x: x, y: line.minY + 4, width: 8, height: 8)).fill()
-            x += 15
-        }
         let small = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
         let app = item.kind == .image && !selected ? "\(item.app)  \(item.width) × \(item.height)" : item.app
-        text(app, NSRect(x: x, y: line.minY, width: line.maxX - x - 68, height: 16), small, Theme.mute)
+        text(app, NSRect(x: line.minX, y: line.minY, width: line.width - 68, height: 16), small, Theme.mute)
         if selected {
             Theme.ink.setFill()
             NSBezierPath(roundedRect: pill, xRadius: 8, yRadius: 8).fill()

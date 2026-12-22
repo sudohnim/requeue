@@ -13,20 +13,31 @@ public struct Reading: Sendable {
 }
 
 public enum Reader {
+    /// Vision blocks its thread and can stop forever when it fills the threads of Swift tasks.
+    private static let queue = DispatchQueue(label: "requeue.read", qos: .userInitiated)
+
     /// Loads the text model ahead of time. The first read is about 300 ms slower without this.
     public static func warm() {
-        let image = NSImage(size: NSSize(width: 160, height: 40), flipped: false) { rect in
-            NSColor.white.setFill()
-            rect.fill()
-            ("Requeue" as NSString).draw(at: NSPoint(x: 8, y: 6), withAttributes: [.font: NSFont.systemFont(ofSize: 24)])
-            return true
+        queue.async {
+            let image = NSImage(size: NSSize(width: 160, height: 40), flipped: false) { rect in
+                NSColor.white.setFill()
+                rect.fill()
+                let font = NSFont.systemFont(ofSize: 24)
+                ("Requeue" as NSString).draw(at: NSPoint(x: 8, y: 6), withAttributes: [.font: font])
+                return true
+            }
+            _ = try? image.cgImage(forProposedRect: nil, context: nil, hints: nil).map(recognize)
         }
-        guard let image = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return }
-        _ = try? read(image)
     }
 
     /// Reads text. A QR code or bar code counts only when there is no text.
-    public static func read(_ image: CGImage) throws -> Reading {
+    public static func read(_ image: CGImage) async throws -> Reading {
+        try await withCheckedThrowingContinuation { done in
+            queue.async { done.resume(with: Result { try recognize(image) }) }
+        }
+    }
+
+    private static func recognize(_ image: CGImage) throws -> Reading {
         let words = VNRecognizeTextRequest()
         words.recognitionLevel = .accurate
         words.usesLanguageCorrection = true

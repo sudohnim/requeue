@@ -13,7 +13,6 @@ public struct Item: Equatable, Sendable {
     public var app: String
     public var created: Date
     public var group: Int64?
-    public var pinned: Bool
     public var blob: String?
     public var width: Int
     public var height: Int
@@ -26,7 +25,7 @@ public struct Group: Equatable, Sendable {
 }
 
 public enum Filter: Equatable, Sendable {
-    case all, pinned
+    case all
     case group(Int64)
 }
 

@@ -1,6 +1,6 @@
 import AppKit
 
-/// The octopus holds an edge, looks over it, blinks once, and sinks.
+/// The octopus holds an edge and looks over it.
 final class Peek {
     static let size = CGSize(width: 52, height: 37)
     /// The distance from the bottom of the layer up to the edge that the hands hold.
@@ -34,10 +34,12 @@ final class Peek {
         let dark = NSColor(hex: "#2A1410").cgColor
         for (path, color, parent) in [
             (Octopus.head(), Theme.coral.cgColor, head), (Octopus.eyes(), dark, eyes), (Octopus.glints(), .white, eyes),
-            (Octopus.hands(), Theme.coral.cgColor, hands),
-        ] {
+        ] + Octopus.hands().map({ ($0, Theme.coral.cgColor, hands) }) {
             let shape = CAShapeLayer()
             shape.path = path
+            shape.bounds = hands.bounds
+            shape.anchorPoint = hands.anchorPoint
+            shape.position = CGPoint(x: 0, y: Octopus.edge)
             shape.fillColor = color
             shape.contentsScale = 2 * Self.scale
             parent.addSublayer(shape)
@@ -60,9 +62,10 @@ final class Peek {
         CATransaction.commit()
     }
 
-    func play(after delay: TimeInterval) {
-        let start = CACurrentMediaTime() + delay
-        let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    /// It blinks once, and sinks.
+    func play() {
+        let start = CACurrentMediaTime()
+        let still = System.reducesMotion()
         move(layer, "opacity", still ? [0, 1, 1, 0] : [1, 1, 1, 1], start)
         guard !still else { return }
         move(head, "transform.translation.y", [Octopus.edge, 0, 0, Octopus.edge], start)
@@ -70,8 +73,61 @@ final class Peek {
         let blink = CAKeyframeAnimation(keyPath: "transform.scale.y")
         blink.values = [1, 0.1, 1]
         blink.duration = 0.18
-        blink.beginTime = start + 0.8
+        blink.beginTime = start + 0.55
         eyes.add(blink, forKey: "blink")
+    }
+
+    /// It climbs up, then walks slowly along the edge and back until `stop`.
+    func crawl(_ width: CGFloat) {
+        stop()
+        let far = width - Self.size.width
+        let from = CGFloat.random(in: 0.1...0.9)
+        place(x: Self.size.width + from * far, y: Self.grip)
+        layer.opacity = 1
+        let still = System.reducesMotion()
+        enter(layer, "opacity", still ? 0 : 1, 1)
+        guard !still, far > 0 else { return }
+        enter(head, "transform.translation.y", Octopus.edge, 0)
+        enter(hands, "transform.scale.y", 0, 1)
+
+        // The walk starts at the random place, and the eyes look the way it goes.
+        let lap = Double(far) * 2 / 7
+        let skip = Double(from) * lap / 2
+        loop(layer, "position.x", [0, far, 0], [0, 0.5, 1], lap, skip)
+        loop(eyes, "transform.translation.x", [0.9, 0.9, -0.9, -0.9, 0.9], [0, 0.495, 0.505, 0.995, 1], lap, skip)
+        loop(eyes, "transform.scale.y", [1, 1, 0.1, 1], [0, 0.96, 0.98, 1], 4.5, 0)
+        for (n, hand) in (hands.sublayers ?? []).enumerated() {
+            let turn = n % 2 == 0 ? 0 : 1.2
+            loop(hand, "transform.translation.x", [-0.6, 0.6, -0.6], [0, 0.35, 1], 2.4, turn)
+            loop(hand, "transform.scale.y", [1, 0.7, 1, 1], [0, 0.17, 0.35, 1], 2.4, turn)
+        }
+    }
+
+    func stop() {
+        layer.opacity = 0
+        for layer in [layer, head, eyes, hands] + (hands.sublayers ?? []) { layer.removeAllAnimations() }
+    }
+
+    private func enter(_ layer: CALayer, _ key: String, _ from: CGFloat, _ to: CGFloat) {
+        let enter = CABasicAnimation(keyPath: key)
+        enter.fromValue = from
+        enter.toValue = to
+        enter.duration = 0.4
+        enter.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1)
+        layer.add(enter, forKey: "enter")
+    }
+
+    private func loop(
+        _ layer: CALayer, _ key: String, _ values: [CGFloat], _ times: [NSNumber], _ duration: TimeInterval,
+        _ offset: TimeInterval
+    ) {
+        let loop = CAKeyframeAnimation(keyPath: key)
+        loop.values = values
+        loop.keyTimes = times
+        loop.duration = duration
+        loop.timeOffset = offset
+        loop.repeatCount = .infinity
+        layer.add(loop, forKey: key)
     }
 
     private func move(_ layer: CALayer, _ key: String, _ values: [CGFloat], _ start: TimeInterval) {
@@ -81,7 +137,7 @@ final class Peek {
         move.timingFunctions = [
             CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1), .init(name: .linear), .init(name: .easeIn),
         ]
-        move.duration = 1.7
+        move.duration = 1.2
         move.beginTime = start
         move.fillMode = .backwards
         layer.add(move, forKey: "peek")

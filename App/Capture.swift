@@ -3,7 +3,7 @@ import RequeueCore
 import ScreenCaptureKit
 
 private final class OverlayPanel: NSPanel {
-    override var canBecomeKey: Bool { true }
+    override var canBecomeKey: Bool { System.takesKeys }
 
     init(_ frame: NSRect, level: Int) {
         super.init(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -26,7 +26,7 @@ private final class SelectionView: NSView {
     private let marks = CALayer()
     private let mascot = Peek()
     private var start = NSPoint.zero
-    private let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    private let still = System.reducesMotion()
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -90,9 +90,9 @@ private final class SelectionView: NSView {
 
     // MARK: Result
 
-    /// Lights up each line in turn. Returns how long that takes.
-    func light(_ lines: [Line], outlined: Bool) -> TimeInterval {
-        let step = min(0.1, 0.5 / Double(max(lines.count, 1)))
+    /// Lights up each line in turn.
+    func light(_ lines: [Line], outlined: Bool) {
+        let step = min(0.05, 0.2 / Double(max(lines.count, 1)))
         for (n, line) in lines.enumerated() {
             func at(_ p: CGPoint) -> CGPoint {
                 CGPoint(x: selection.minX + p.x * selection.width, y: selection.minY + p.y * selection.height)
@@ -113,13 +113,12 @@ private final class SelectionView: NSView {
             marks.addSublayer(layer)
             let grow = CABasicAnimation(keyPath: still ? "opacity" : "transform.scale.x")
             grow.fromValue = still ? 0 : 0.001
-            grow.duration = 0.3
+            grow.duration = 0.2
             grow.beginTime = CACurrentMediaTime() + (still ? 0 : Double(n) * step)
             grow.fillMode = .backwards
             grow.timingFunction = CAMediaTimingFunction(controlPoints: 0.3, 0.7, 0.3, 1)
             layer.add(grow, forKey: "grow")
         }
-        return 0.3 + (still ? 0 : Double(lines.count) * step)
     }
 
     func showImage() {
@@ -127,17 +126,12 @@ private final class SelectionView: NSView {
         ring.strokeColor = Theme.coral.cgColor
     }
 
-    func showText() {
-        marks.isHidden = false
-        ring.strokeColor = .white
-    }
-
-    func peek(after delay: TimeInterval) {
+    func peek() {
         guard selection.width >= 90 else { return }
         let above = selection.maxY + 2
         let room = above + Peek.size.height - Peek.grip <= bounds.maxY
         mascot.place(x: selection.maxX - 18, y: room ? above : selection.minY)
-        mascot.play(after: delay)
+        mascot.play()
     }
 }
 
@@ -146,20 +140,21 @@ final class Capture {
     private let store: Store
     private var overlays: [OverlayPanel] = []
     private var bar: OverlayPanel?
-    private var pills: [PillButton] = []
+    private let tip = Tip()
     private var timer: Timer?
     private var run = 0
+    private var content: Task<SCShareableContent, Error>?
 
     init(store: Store) { self.store = store }
 
     func begin(selecting test: NSRect? = nil) {
         dismiss()
-        guard CGPreflightScreenCaptureAccess() else {
+        guard System.canCapture() else {
             Self.askForAccess()
             return
         }
         run += 1
-        Task.detached(priority: .userInitiated) { Reader.warm() }
+        Reader.warm()
         for screen in NSScreen.screens {
             let panel = OverlayPanel(screen.frame, level: 0)
             let view = SelectionView(frame: NSRect(origin: .zero, size: screen.frame.size))
@@ -169,6 +164,7 @@ final class Capture {
             panel.orderFrontRegardless()
             overlays.append(panel)
         }
+        if System.picture == nil { content = Task { try await Self.look() } }
         if let test {
             // One second stands in for the time that a person needs to drag.
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [self] in
@@ -176,7 +172,7 @@ final class Capture {
             }
             return
         }
-        let mouse = NSEvent.mouseLocation
+        let mouse = System.mouse()
         let first = overlays.first { $0.frame.contains(mouse) } ?? overlays.first
         first?.makeKeyAndOrderFront(nil)
         first?.makeFirstResponder(first?.contentView)
@@ -188,18 +184,21 @@ final class Capture {
         timer = nil
         for panel in overlays + [bar].compactMap({ $0 }) { panel.orderOut(nil) }
         overlays = []
+        content = nil
         bar = nil
-        pills = []
+        tip.hide()
         NSCursor.arrow.set()
         trimMemory()
     }
 
+    /// macOS can need many seconds to load its text model, for example after an update.
+    static var patience: TimeInterval = 8
     private static var asked = false
 
     static func askForAccess() {
         // macOS shows its own prompt only once. After that, only System Settings can help.
-        if !CGRequestScreenCaptureAccess(), asked {
-            NSWorkspace.shared.open(
+        if !System.askForCapture(), asked {
+            System.open(
                 URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!)
         }
         asked = true
@@ -214,29 +213,43 @@ final class Capture {
         panel.orderFrontRegardless()
         NSCursor.arrow.set()
         let id = run, start = ContinuousClock.now
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.patience) { [weak self] in
+            guard let self, id == self.run, self.bar == nil else { return }
+            System.report("the capture failed", CaptureError.tooSlow)
+            self.dismiss()
+        }
         Task { @MainActor in
             do {
-                let image = try await Self.shoot(rect, screen)
-                let reading = try await Task.detached(priority: .userInitiated) { try Reader.read(image) }.value
+                let image = try await shoot(rect, screen)
+                let reading = try await Reader.read(image)
                 if Preferences.home != nil { fputs("capture: \(ContinuousClock.now - start)\n", stderr) }
                 guard id == run else { return }
                 try show(reading, image, screen, view)
             } catch {
-                NSLog("Requeue: the capture failed: %@", "\(error)")
-                NSSound.beep()
+                System.report("the capture failed", error)
                 if id == run { dismiss() }
             }
         }
     }
 
-    private static func shoot(_ rect: NSRect, _ screen: NSScreen) async throws -> CGImage {
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+    private static func look() async throws -> SCShareableContent {
+        try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+    }
+
+    private func shoot(_ rect: NSRect, _ screen: NSScreen) async throws -> CGImage {
+        if let picture = System.picture { return try await picture(rect, screen) }
+        func own(_ content: SCShareableContent) -> [SCRunningApplication] {
+            content.applications.filter { $0.processID == getpid() }
+        }
+        var content = try await self.content?.value
+        // The early list can miss this app, and then the dimming shows in the picture.
+        if content.map({ own($0).isEmpty }) ?? true { content = try await Self.look() }
+        guard let content else { throw CaptureError.noDisplay }
         let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
         guard let display = content.displays.first(where: { $0.displayID == number }) else {
             throw CaptureError.noDisplay
         }
-        let me = content.applications.filter { $0.processID == getpid() }
-        let filter = SCContentFilter(display: display, excludingApplications: me, exceptingWindows: [])
+        let filter = SCContentFilter(display: display, excludingApplications: own(content), exceptingWindows: [])
         let config = SCStreamConfiguration()
         config.sourceRect = CGRect(
             x: rect.minX, y: screen.frame.height - rect.maxY, width: rect.width, height: rect.height)
@@ -246,43 +259,42 @@ final class Capture {
         return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
     }
 
-    private enum CaptureError: Error { case noDisplay }
+    private enum CaptureError: Error { case noDisplay, tooSlow }
 
     // MARK: Result
 
     private func show(_ reading: Reading, _ image: CGImage, _ screen: NSScreen, _ view: SelectionView) throws {
         let hasText = !reading.lines.isEmpty
-        var current = hasText ? try keep(.text(reading.text, app: "Screen")) : try keepImage(image)
-        var lit: TimeInterval = 0
-        if hasText { lit = view.light(reading.lines, outlined: !Self.isPlain(image)) } else { view.showImage() }
-        view.peek(after: lit)
+        let item = hasText ? try keep(.text(reading.text, app: "Screen")) : try keepImage(image)
+        if hasText { view.light(reading.lines, outlined: !Self.isPlain(image)) } else { view.showImage() }
+        view.peek()
 
         let bar = OverlayPanel(.zero, level: 1)
         bar.hasShadow = true
-        let text = PillButton("Text", image: Theme.symbol("text.alignleft", 13), radius: 8) { [weak self] me in
-            guard let self, let item = self.attempt({ try self.keep(.text(reading.text, app: "Screen")) }) else { return }
-            current = item
-            self.mark(me)
-            view.showText()
-            view.peek(after: 0)
+        let icon = NSSize(width: 34, height: 34)
+        let text = PillButton("Text copied", image: Theme.symbol("text.alignleft", 15), icon: icon, radius: 8) {
+            [weak self] _ in
+            self?.dismiss()
         }
-        let picture = PillButton("Image", image: Theme.symbol("photo", 13), radius: 8) { [weak self] me in
-            guard let self, let item = self.attempt({ try self.keepImage(image) }) else { return }
-            current = item
-            self.mark(me)
-            view.showImage()
-            view.peek(after: 0)
+        let picture = PillButton(
+            hasText ? "Copy as image" : "Image copied", image: Theme.symbol("photo", 15), icon: icon, radius: 8
+        ) { [weak self] _ in
+            self?.dismiss()
+            CATransaction.flush()
+            if hasText { _ = self?.attempt { try self?.keepImage(image) } }
         }
-        let group = PillButton("Group", image: Theme.symbol("folder", 13), radius: 8) { [weak self] me in
-            self?.chooseGroup(for: current, me) { view.peek(after: 0) }
+        let group = PillButton("Add to group", image: Theme.symbol("folder", 15), icon: icon, radius: 8) {
+            [weak self] me in
+            self?.name(me, false)
+            self?.chooseGroup(for: item, me)
         }
         text.isHidden = !hasText
-        pills = [text, picture, group]
-        mark(hasText ? text : picture)
+        (hasText ? text : picture).selected = true
+        for button in [text, picture, group] { button.hover = { [weak self] in self?.name($0, $1) } }
 
-        let stack = NSStackView(views: pills)
+        let stack = NSStackView(views: [text, picture, group])
         stack.spacing = 2
-        stack.edgeInsets = NSEdgeInsets(top: 3, left: 4, bottom: 3, right: 4)
+        stack.edgeInsets = NSEdgeInsets(top: 3, left: 3, bottom: 3, right: 3)
         let back = BarView()
         stack.translatesAutoresizingMaskIntoConstraints = false
         back.addSubview(stack)
@@ -298,7 +310,7 @@ final class Capture {
         bar.alphaValue = 0
         bar.ignoresMouseEvents = true
         bar.orderFrontRegardless()
-        watch(view.selection.offsetBy(dx: screen.frame.minX, dy: screen.frame.minY), hold: lit + 2.6)
+        watch(view.selection.offsetBy(dx: screen.frame.minX, dy: screen.frame.minY))
     }
 
     private func layoutBar(_ selection: NSRect, _ screen: NSScreen) {
@@ -306,19 +318,23 @@ final class Capture {
         let size = content.fittingSize
         let below = selection.minY - 10 - size.height
         let y = below >= 4 ? below : selection.minY + 8
-        let x = min(max(selection.minX - 2, 4), screen.frame.width - size.width - 4)
+        let x = min(max(selection.maxX - size.width, 4), screen.frame.width - size.width - 4)
         bar.setFrame(
             NSRect(origin: NSPoint(x: screen.frame.minX + x, y: screen.frame.minY + y), size: size), display: true)
     }
 
-    private func mark(_ button: PillButton) {
-        for pill in pills.prefix(2) { pill.selected = pill === button }
+    /// Shows the name of an icon next to the bar.
+    private func name(_ button: PillButton, _ show: Bool) {
+        tip.hide()
+        guard show, let bar, !bar.ignoresMouseEvents else { return }
+        let icon = bar.convertToScreen(button.convert(button.bounds, to: nil))
+        let spot = NSRect(x: icon.minX, y: bar.frame.minY, width: icon.width, height: bar.frame.height)
+        tip.show(button.label, at: spot, on: bar.screen, level: bar.level)
     }
 
     private func attempt<T>(_ work: () throws -> T) -> T? {
         do { return try work() } catch {
-            NSLog("Requeue: %@", "\(error)")
-            NSSound.beep()
+            System.report("the item was not stored", error)
             return nil
         }
     }
@@ -331,64 +347,63 @@ final class Capture {
     }
 
     private func keepImage(_ image: CGImage) throws -> Item {
-        guard let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
-            throw CocoaError(.fileWriteUnknown)
-        }
+        // The store refuses empty data.
+        let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) ?? Data()
         return try keep(Clip(kind: .image, body: "", app: "Screen", image: data))
     }
 
     private var choosing = false
 
-    private func chooseGroup(for item: Item, _ button: PillButton, done: @escaping () -> Void) {
+    private func chooseGroup(for item: Item, _ button: PillButton) {
         let menu = NSMenu()
-        func add(_ id: Int64, _ name: String, _ color: String) {
-            guard attempt({ try store.setGroup(item.id, id) }) != nil else { return }
-            button.image = Theme.dot(color)
-            button.setLabel(name)
-            if let bar { bar.setContentSize(bar.contentView!.fittingSize) }
-            done()
+        func add(_ id: Int64) {
+            dismiss()
+            _ = attempt { try store.setGroup(item.id, id) }
         }
         for group in attempt({ try store.groups() }) ?? [] {
-            menu.addItem(ActionItem(group.name, image: Theme.dot(group.color)) { add(group.id, group.name, group.color) })
+            menu.addItem(ActionItem(group.name, image: Theme.dot(group.color)) { add(group.id) })
         }
         if !menu.items.isEmpty { menu.addItem(.separator()) }
         menu.addItem(
             ActionItem("New Group…", image: Theme.symbol("plus", 11)) { [self] in
-                guard let name = askForName("New Group"), let id = attempt({ try store.addGroup(name) }),
-                    let group = attempt({ try store.groups() })?.first(where: { $0.id == id })
-                else { return }
-                add(id, group.name, group.color)
+                guard let name = askForName("New Group"), let id = attempt({ try store.addGroup(name) }) else { return }
+                add(id)
             })
         choosing = true
         menu.popUp(over: button, y: button.bounds.height + 6)
         choosing = false
-        quiet = Date(timeIntervalSinceNow: 1.8)
+        quiet = Date(timeIntervalSinceNow: 0.8)
     }
 
     /// The bar stays hidden until the pointer moves onto the selection.
     private var quiet = Date.distantPast
 
-    private func watch(_ selection: NSRect, hold: TimeInterval) {
-        let origin = NSEvent.mouseLocation
+    private func watch(_ selection: NSRect) {
+        let origin = System.mouse()
         var moved = false
-        quiet = Date(timeIntervalSinceNow: hold)
+        quiet = Date(timeIntervalSinceNow: 1.2)
         let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
             guard let self, let bar = self.bar, !self.choosing else { return }
-            let mouse = NSEvent.mouseLocation
+            let mouse = System.mouse()
             if hypot(mouse.x - origin.x, mouse.y - origin.y) > 8 { moved = true }
             let zone = selection.union(bar.frame).insetBy(dx: -4, dy: -4)
             if moved, zone.contains(mouse) {
-                self.quiet = max(self.quiet, Date(timeIntervalSinceNow: 0.5))
                 if bar.ignoresMouseEvents {
                     bar.ignoresMouseEvents = false
-                    self.fade(bar, to: 1, 0.14)
+                    self.fade(bar, to: 1, 0.1)
+                    self.quiet = Date(timeIntervalSinceNow: 1.5)
                 }
-            } else if self.quiet < Date() {
+                // Only the bar keeps the result open, so a pointer left on the selection does not.
+                if bar.frame.insetBy(dx: -4, dy: -12).contains(mouse) {
+                    self.quiet = max(self.quiet, Date(timeIntervalSinceNow: 0.4))
+                }
+            }
+            if self.quiet < Date() {
                 self.timer?.invalidate()
                 self.timer = nil
                 let id = self.run
-                for panel in self.overlays + [bar] { self.fade(panel, to: 0, 0.24) }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.26) { if id == self.run { self.dismiss() } }
+                for panel in self.overlays + [bar] { self.fade(panel, to: 0, 0.12) }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) { if id == self.run { self.dismiss() } }
             }
         }
         RunLoop.main.add(timer, forMode: .common)

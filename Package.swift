@@ -9,7 +9,7 @@ let package = Package(
         .executableTarget(
             name: "Requeue", dependencies: ["RequeueCore"], path: "App",
             exclude: ["Info.plist", "AppIcon.icns"]),
-        .testTarget(name: "RequeueTests", dependencies: ["RequeueCore"], path: "Tests"),
+        .testTarget(name: "RequeueTests", dependencies: ["Requeue", "RequeueCore"], path: "Tests"),
     ],
     swiftLanguageModes: [.v5]
 )

@@ -30,11 +30,12 @@ func classifies(text: String, kind: Kind) {
     let (store, _) = try makeStore()
     for s in ["one", "two", "three"] { try store.add(.text(s, app: "Notes")) }
     let id = try store.items().last!.id
-    try store.setPinned(id, true)
+    let group = try store.addGroup("G")
+    try store.setGroup(id, group)
     try store.add(.text("one", app: "Mail"))
     let items = try store.items()
     #expect(items.map(\.body) == ["one", "three", "two"])
-    #expect(items[0].pinned)
+    #expect(items[0].group == group)
     #expect(try store.items(matching: "one").count == 1)
 }
 
@@ -55,21 +56,22 @@ func classifies(text: String, kind: Kind) {
     let id = try store.add(.text("a", app: ""))
     try store.setGroup(id, group)
     #expect(try store.items(.group(group)).map(\.id) == [id])
+    try store.colorGroup(group, "#E0202B")
+    #expect(try store.groups().first?.color == "#E0202B")
     try store.deleteGroup(group)
     #expect(try store.items().first?.group == nil)
 }
 
-@Test func expiryKeepsPinnedAndGroupedItems() throws {
+@Test func expiryKeepsGroupedItems() throws {
     let (store, _) = try makeStore()
     let old = Date(timeIntervalSinceNow: -100 * 86400)
     try store.add(.text("old", app: ""), now: old)
-    try store.setPinned(store.add(.text("pinned", app: ""), now: old), true)
     try store.setGroup(store.add(.text("grouped", app: ""), now: old), store.addGroup("G"))
     try store.add(.text("new", app: ""))
     try store.expire(olderThan: 30 * 86400, limit: .max)
-    #expect(try store.items().map(\.body) == ["new", "grouped", "pinned"])
+    #expect(try store.items().map(\.body) == ["new", "grouped"])
     try store.expire(olderThan: nil, limit: 1)
-    #expect(try store.items().map(\.body) == ["grouped", "pinned"])
+    #expect(try store.items().map(\.body) == ["grouped"])
 }
 
 @Test func deleteAllLeavesNothingOnDisk() throws {
@@ -101,7 +103,9 @@ func classifies(text: String, kind: Kind) {
         try await Task.sleep(for: .milliseconds(500))
     }
     try await copy("hello")
+    try await until("the copy is stored") { try store.items().first?.body == "hello" }
     try await copy("slow app", gap: 200)
+    try await until("the slow copy is stored") { try store.items().first?.body == "slow app" }
     try await copy("hunter2", mark: "org.nspasteboard.ConcealedType")
     watcher.paused = true
     try await copy("while paused")
@@ -110,8 +114,8 @@ func classifies(text: String, kind: Kind) {
 
     try store.write(store.items()[1], to: board)
     watcher.check()
-    try await Task.sleep(for: .milliseconds(300))
     #expect(board.string(forType: .string) == "hello")
+    try await Task.sleep(for: .milliseconds(300))
     #expect(try store.items().map(\.body) == ["hello", "slow app"])
 }
 
@@ -143,12 +147,13 @@ func classifies(text: String, kind: Kind) {
             FROM n);
         """)
     let clock = ContinuousClock()
-    func worst(_ work: () throws -> Void) rethrows -> Duration {
-        try (0..<20).map { _ in try clock.measure(work) }.max()!
+    // The other tests run at the same time, so one slow run says nothing.
+    func median(_ work: () throws -> Void) rethrows -> Duration {
+        try (0..<20).map { _ in try clock.measure(work) }.sorted()[10]
     }
-    let list = try worst { _ = try store.items() }
-    let common = try worst { _ = try store.items(matching: "invoice") }
-    let rare = try worst { _ = try store.items(matching: "number 9999") }
-    print("100k items, worst of 20: list \(list), common word \(common), rare word \(rare)")
+    let list = try median { _ = try store.items() }
+    let common = try median { _ = try store.items(matching: "invoice") }
+    let rare = try median { _ = try store.items(matching: "number 9999") }
+    print("100k items, median of 20: list \(list), common word \(common), rare word \(rare)")
     #expect(list < .milliseconds(20) && common < .milliseconds(20) && rare < .milliseconds(20))
 }

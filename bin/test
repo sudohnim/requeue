@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Run all tests and print the line coverage of each file. Options go to `swift test`.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+swift test --enable-code-coverage "$@"
+bins="$(swift build --show-bin-path)"
+xcrun llvm-cov export -summary-only -instr-profile "$bins/codecov/default.profdata" \
+    "$bins/RequeueTests.xctest/Contents/MacOS/RequeueTests" -object "$bins/Requeue" App Core 2>/dev/null |
+    jq -r '.data[0] | (.files[] | [.filename, .summary.lines]), ["total", .totals.lines]
+        | "\(.[1].percent * 10 | floor / 10)%\t\(.[1].count - .[1].covered) missed\t\(.[0])"' |
+    sed "s|$PWD/||"

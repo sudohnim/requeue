@@ -1,0 +1,127 @@
+import AppKit
+import Carbon.HIToolbox
+import Testing
+
+@testable import Requeue
+@testable import RequeueCore
+
+extension AppTests {
+    private func openSettings() throws -> PanelDriver {
+        let driver = PanelDriver(store)
+        driver.main.open(settings: true)
+        return driver
+    }
+
+    @Test func settingsReplaceTheCardsAndGoBack() async throws {
+        try store.add(.text("one", app: ""))
+        let s = try openPanel("two")
+        s.type("tw")
+        #expect(s.command(","))
+        #expect(s.texts.contains("Settings") && s.buttons.map(\.label) == ["Clipboard", "Settings"])
+        #expect(!s.command("g") && menus.isEmpty)
+        try store.add(.text("three", app: ""))
+        #expect(s.panel!.performKeyEquivalent(with: key("\u{1b}", kVK_Escape)))
+        #expect(!s.texts.contains("Settings"))
+        try await until("the search stays") { s.titles == ["two"] }
+        s.press("Settings")
+        s.press("Clipboard")
+        #expect(!s.texts.contains("Settings"))
+        s.press("Settings")
+        s.main.close()
+        s.main.open()
+        #expect(!s.texts.contains("Settings"))
+        try await until("all cards show") { s.titles.count == 3 }
+    }
+
+    @Test func settingsRecordAShortcut() throws {
+        let s = try openSettings()
+        let button = s.control("Change shortcut: Open Requeue")
+        #expect(button.acceptsFirstResponder && !button.focusRingMaskBounds.isEmpty)
+        #expect(!button.performKeyEquivalent(with: key("k", kVK_ANSI_K, .command)))
+        button.performClick(nil)
+        _ = button.pixels()
+        #expect(button.drawsFocusRing)
+        #expect(button.performKeyEquivalent(with: key("k", kVK_ANSI_K, .shift)), "a shortcut needs a modifier")
+        #expect(button.performKeyEquivalent(with: key("k", kVK_ANSI_K, [.command, .option])))
+        #expect(Preferences.openShortcut.keys == ["⌥", "⌘", "K"])
+        #expect(s.recording == [true, false])
+
+        let other = s.control("Change shortcut: Copy from screen")
+        let before = Preferences.captureShortcut
+        other.performClick(nil)
+        #expect(s.panel!.performKeyEquivalent(with: key("\u{1b}", kVK_Escape)), "Esc ends the recording only")
+        #expect(Preferences.captureShortcut == before && s.texts.contains("Settings"))
+        other.performClick(nil)
+        other.keyDown(with: key("j", kVK_ANSI_J, .control))
+        #expect(Preferences.captureShortcut.keys == ["⌃", "J"])
+        other.keyDown(with: key("j", kVK_ANSI_J, .control))
+        other.performClick(nil)
+        s.main.close()
+        #expect(s.recording == [true, false, true, false, true, false, true, false])
+    }
+
+    @Test func settingsChangeTheOptions() throws {
+        let s = try openSettings()
+        let keep = s.root.all(NSPopUpButton.self)[0]
+        #expect(keep.titleOfSelectedItem == "30 days")
+        keep.menu!.performActionForItem(at: 4)
+        #expect(Preferences.keepDays == 0)
+        s.control("Save new copies").performClick(nil)
+        #expect(!s.saves)
+        s.control("Open at login").performClick(nil)
+        s.control("Quit").performClick(nil)
+        #expect(asked == ["login true", "quit"])
+        struct Refused: Error {}
+        System.setOpensAtLogin = { _ in throw Refused() }
+        s.control("Open at login").performClick(nil)
+        #expect(asked.last == "report: the login item did not change")
+    }
+
+    @Test func settingsListIgnoredApps() throws {
+        Preferences.ignoredApps = ["com.example.missing"]
+        let s = try openSettings()
+        choice = "com.example.missing"
+        s.control("1 app…").performClick(nil)
+        #expect(Preferences.ignoredApps.isEmpty)
+        choice = nil
+        s.control("None…").performClick(nil)
+        choice = try #require(menus.last?.first)
+        s.control("None…").performClick(nil)
+        #expect(Preferences.ignoredApps.count == 1)
+        Preferences.ignoredApps = ["com.apple.finder", "com.example.missing"]
+        s.main.open(settings: true)
+        choice = nil
+        s.control("2 apps…").performClick(nil)
+        #expect(menus.last!.contains("Finder"))
+    }
+
+    @Test func settingsDeleteEverythingAfterAQuestion() throws {
+        try store.add(.text("one", app: ""))
+        let s = try openSettings()
+        s.control("Delete…").performClick(nil)
+        #expect(s.texts.contains("Groups too. No undo."))
+        s.control("Cancel").performClick(nil)
+        #expect(try store.items().count == 1 && s.texts.contains("Delete all items"))
+        s.control("Delete…").performClick(nil)
+        s.control("Delete All").performClick(nil)
+        #expect(try store.items().isEmpty)
+        try store.db.script("DROP TABLE item")
+        s.control("Delete…").performClick(nil)
+        s.control("Delete All").performClick(nil)
+        #expect(asked == ["report: the items were not deleted"])
+    }
+
+    @Test func settingsOfferMissingPermissions() throws {
+        System.canPaste = { false }
+        System.canCapture = { false }
+        let s = try openSettings()
+        s.control("Allow Pasting…").performClick(nil)
+        System.canPaste = { true }
+        s.main.open(settings: true)
+        s.control("Allow Screen Reading…").performClick(nil)
+        #expect(asked.prefix(2) == ["paste", "capture"])
+        System.canCapture = { true }
+        s.main.open(settings: true)
+        #expect(s.texts.contains("Allowed"))
+    }
+}

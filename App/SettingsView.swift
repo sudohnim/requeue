@@ -1,6 +1,5 @@
 import AppKit
 import RequeueCore
-import ServiceManagement
 
 /// A button that shows a shortcut and records a new one.
 private final class ShortcutButton: NSButton {
@@ -84,6 +83,7 @@ private final class ShortcutButton: NSButton {
 
 private final class RowGroup: NSView {
     override var wantsUpdateLayer: Bool { true }
+    private(set) var titles: [NSTextField] = []
 
     init(_ rows: [(String, NSView)]) {
         super.init(frame: .zero)
@@ -103,8 +103,10 @@ private final class RowGroup: NSView {
         for (n, (label, control)) in rows.enumerated() {
             let title = NSTextField(labelWithString: label)
             title.font = .systemFont(ofSize: 13)
+            titles.append(title)
+            title.setContentCompressionResistancePriority(.required, for: .horizontal)
             let row = NSStackView(views: [title, NSView(), control])
-            row.heightAnchor.constraint(equalToConstant: 45).isActive = true
+            row.heightAnchor.constraint(equalToConstant: 56).isActive = true
             if n > 0 {
                 let line = NSBox()
                 line.boxType = .custom
@@ -129,68 +131,29 @@ private final class RowGroup: NSView {
     }
 }
 
-final class SettingsWindow: NSObject, NSWindowDelegate {
+/// The settings in the main panel. Each open makes a new view, so that it shows the current state.
+final class SettingsView: NSStackView {
+    var recording: ((Bool) -> Void)?
     private let store: Store
-    private let recording: (Bool) -> Void
-    private var window: NSWindow?
+    private let delete = NSStackView()
+    private var question: NSTextField?
 
-    init(store: Store, recording: @escaping (Bool) -> Void) {
+    init(store: Store, saves: Bool, setSaves: @escaping (Bool) -> Void, recorder: @escaping (Bool) -> Void) {
         self.store = store
-        self.recording = recording
-    }
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        spacing = 12
 
-    func open(focus: Bool = true) {
-        if window == nil {
-            let window = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 440, height: 380),
-                styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: true)
-            window.title = "Requeue"
-            window.titlebarAppearsTransparent = true
-            window.backgroundColor = Theme.window
-            window.isReleasedWhenClosed = false
-            window.delegate = self
-            self.window = window
-            fill()
-            window.center()
-        }
-        guard focus else {
-            window?.orderFrontRegardless()
-            return
-        }
-        NSApp.activate()
-        window?.makeKeyAndOrderFront(nil)
-    }
-
-    func windowWillClose(_ notification: Notification) {
-        window?.contentView = nil
-        window = nil
-    }
-
-    /// The user can come back from System Settings with a new permission.
-    func windowDidBecomeKey(_ notification: Notification) {
-        if missing != Self.missingAccess() { fill() }
-    }
-
-    private var missing: [Bool] = []
-    private static func missingAccess() -> [Bool] { [!AXIsProcessTrusted(), !CGPreflightScreenCaptureAccess()] }
-
-    private func button(_ title: String, _ act: @escaping (NSButton) -> Void) -> NSButton {
-        let button = BlockButton(title, act)
-        button.bezelStyle = .push
-        return button
-    }
-
-    private func fill() {
-        guard let window else { return }
-        missing = Self.missingAccess()
-
-        let open = ShortcutButton("Open clipboard", Preferences.openShortcut) { Preferences.openShortcut = $0 }
+        let open = ShortcutButton("Open Requeue", Preferences.openShortcut) { Preferences.openShortcut = $0 }
         let capture = ShortcutButton("Copy from screen", Preferences.captureShortcut) { Preferences.captureShortcut = $0 }
-        for shortcut in [open, capture] { shortcut.recording = recording }
-        let login = Switch("Open at login", on: SMAppService.mainApp.status == .enabled) { on in
-            do { try on ? SMAppService.mainApp.register() : SMAppService.mainApp.unregister() } catch {
-                NSAlert(error: error).runModal()
+        for shortcut in [open, capture] {
+            shortcut.recording = { [weak self] on in
+                recorder(on)
+                self?.recording?(on)
             }
+        }
+        let login = Switch("Open at login", on: System.opensAtLogin()) { on in
+            do { try System.setOpensAtLogin(on) } catch { System.report("the login item did not change", error) }
         }
 
         let keep = NSPopUpButton()
@@ -200,26 +163,51 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         }
         keep.selectItem(at: choices.firstIndex { $0.0 == Preferences.keepDays } ?? 2)
         keep.setAccessibilityLabel("Delete items after")
+        let ignored = BlockButton(Self.ignoredTitle()) { [weak self] in self?.chooseIgnored($0) }
+        delete.spacing = 8
+        askToDelete(false)
 
-        let ignored = button(Self.ignoredTitle()) { [weak self] in self?.chooseIgnored($0) }
-        let delete = button("Delete…") { [weak self] _ in self?.deleteAll() }
-
-        var groups = [
-            RowGroup([("Open clipboard", open), ("Copy from screen", capture), ("Open at login", login)]),
+        let columns = [
+            RowGroup([("Open Requeue", open), ("Copy from screen", capture), ("Open at login", login)]),
             RowGroup([("Delete items after", keep), ("Ignored apps", ignored), ("Delete all items", delete)]),
+            RowGroup([
+                ("Save new copies", Switch("Save new copies", on: saves, act: setSaves)), ("Permissions", access()),
+                ("Quit Requeue", BlockButton("Quit") { _ in System.quit() }),
+            ]),
         ]
-        var access: [(String, NSView)] = []
-        if missing[0] { access.append(("Paste into other apps", button("Allow…") { _ in Paster.ask() })) }
-        if missing[1] { access.append(("Read text on the screen", button("Allow…") { _ in Capture.askForAccess() })) }
-        if !access.isEmpty { groups.append(RowGroup(access)) }
+        question = columns[1].titles[2]
+        setViews(columns, in: .center)
+        for column in columns {
+            let width = column.widthAnchor.constraint(equalToConstant: 360)
+            width.priority = .defaultHigh
+            NSLayoutConstraint.activate([width, column.widthAnchor.constraint(equalTo: columns[0].widthAnchor)])
+        }
+    }
 
-        let stack = NSStackView(views: groups)
-        stack.orientation = .vertical
-        stack.spacing = 16
-        stack.edgeInsets = NSEdgeInsets(top: 46, left: 20, bottom: 20, right: 20)
-        for group in groups { group.widthAnchor.constraint(equalToConstant: 400).isActive = true }
-        window.contentView = stack
-        window.setContentSize(stack.fittingSize)
+    required init?(coder: NSCoder) { nil }
+
+    private func access() -> NSView {
+        if !System.canPaste() { return BlockButton("Allow Pasting…") { _ in Paster.ask() } }
+        if !System.canCapture() { return BlockButton("Allow Screen Reading…") { _ in Capture.askForAccess() } }
+        let done = NSTextField(labelWithString: "Allowed")
+        done.textColor = Theme.mute
+        return done
+    }
+
+    /// The question replaces the button, because a dialog closes the panel.
+    private func askToDelete(_ asking: Bool) {
+        question?.stringValue = asking ? "Groups too. No undo." : "Delete all items"
+        guard asking else {
+            return delete.setViews([BlockButton("Delete…") { [weak self] _ in self?.askToDelete(true) }], in: .trailing)
+        }
+        let all = BlockButton("Delete All") { [weak self] _ in
+            guard let self else { return }
+            do { try self.store.deleteAll() } catch { System.report("the items were not deleted", error) }
+            self.askToDelete(false)
+        }
+        all.attributedTitle = NSAttributedString(
+            string: all.title, attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: Theme.coral])
+        delete.setViews([BlockButton("Cancel") { [weak self] _ in self?.askToDelete(false) }, all], in: .trailing)
     }
 
     private static func ignoredTitle() -> String {
@@ -248,19 +236,6 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         }
         menu.popUp(over: button, y: button.bounds.height + 4)
     }
-
-    private func deleteAll() {
-        guard let window else { return }
-        let alert = NSAlert()
-        alert.messageText = "Delete all items?"
-        alert.informativeText = "This also deletes pinned items and items in groups. You cannot undo this."
-        alert.addButton(withTitle: "Delete All").hasDestructiveAction = true
-        alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
-        alert.beginSheetModal(for: window) { [store] answer in
-            guard answer == .alertFirstButtonReturn else { return }
-            do { try store.deleteAll() } catch { NSAlert(error: error).runModal() }
-        }
-    }
 }
 
 private final class BlockButton: NSButton {
@@ -270,6 +245,7 @@ private final class BlockButton: NSButton {
         self.act = act
         super.init(frame: .zero)
         self.title = title
+        bezelStyle = .push
         target = self
         action = #selector(fire)
     }

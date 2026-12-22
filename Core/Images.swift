@@ -15,10 +15,7 @@ enum Images {
             if CGImageSourceGetType(source) == UTType.png.identifier as CFString {
                 try data.write(to: full, options: .atomic)
             } else {
-                guard let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
-                    throw DatabaseError(description: "The image cannot be decoded")
-                }
-                try write(image, to: full, type: .png)
+                try write(CGImageSourceCreateImageAtIndex(source, 0, nil), to: full, type: .png)
             }
         }
         let small = folder.appending(path: name + ".jpg")
@@ -37,12 +34,12 @@ enum Images {
         return (width, height)
     }
 
-    static func write(_ image: CGImage, to url: URL, type: UTType) throws {
-        guard let out = CGImageDestinationCreateWithURL(url as CFURL, type.identifier as CFString, 1, nil) else {
-            throw DatabaseError(description: "The image cannot be written")
+    static func write(_ image: CGImage?, to url: URL, type: UTType) throws {
+        let out = CGImageDestinationCreateWithURL(url as CFURL, type.identifier as CFString, 1, nil)
+        if let out, let image {
+            CGImageDestinationAddImage(out, image, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
         }
-        CGImageDestinationAddImage(out, image, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
-        guard CGImageDestinationFinalize(out) else {
+        guard let out, CGImageDestinationFinalize(out) else {
             throw DatabaseError(description: "The image cannot be written")
         }
     }

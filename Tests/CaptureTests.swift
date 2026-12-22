@@ -1,0 +1,212 @@
+import AppKit
+import Testing
+
+@testable import Requeue
+@testable import RequeueCore
+
+extension AppTests {
+    private var overlays: [NSWindow] {
+        NSApp.windows.filter { $0.isVisible && $0.level.rawValue >= NSWindow.Level.screenSaver.rawValue }
+    }
+    private var bar: NSWindow? { overlays.first { !$0.contentView!.all(PillButton.self).isEmpty } }
+    private var icons: [PillButton] { bar?.contentView!.all(PillButton.self).filter { !$0.isHidden } ?? [] }
+    private var tip: String? {
+        overlays.compactMap { ($0.contentView as? NSBox)?.all(NSTextField.self).first?.stringValue }.first
+    }
+    private func icon(_ label: String) -> PillButton { icons.first { $0.label == label }! }
+    private var area: NSRect { NSRect(x: 200, y: 300, width: 300, height: 120) }
+
+    /// Selects an area and waits for the result.
+    private func capture(_ rect: NSRect? = nil) async throws -> Capture {
+        let capture = Capture(store: store)
+        capture.begin(selecting: rect ?? area)
+        try await until("the result shows", 60) { self.bar != nil }
+        return capture
+    }
+
+    private func moveOver(_ label: String) async throws {
+        mouse = NSPoint(x: area.midX, y: area.midY)
+        try await until("the bar shows") { self.bar?.ignoresMouseEvents == false }
+        let button = icon(label)
+        mouse = bar!.convertToScreen(button.convert(button.bounds, to: nil)).origin
+        button.mouseEntered(with: click(.mouseMoved, .zero))
+    }
+
+    @Test func captureCopiesTextAndClosesByItself() async throws {
+        let capture = try await capture()
+        #expect(Preferences.board.string(forType: .string) == "Hello from the screen")
+        #expect(try store.items().map(\.app) == ["Screen"])
+        #expect(icons.map(\.label) == ["Text copied", "Copy as image", "Add to group"])
+        try await until("the result goes away") { self.overlays.isEmpty }
+        capture.dismiss()
+    }
+
+    @Test func barShowsOnHoverAndNamesEachIcon() async throws {
+        let capture = try await capture()
+        icon("Copy as image").mouseEntered(with: click(.mouseMoved, .zero))
+        #expect(tip == nil)
+        try await moveOver("Copy as image")
+        #expect(tip == "Copy as image")
+        try await Task.sleep(for: .seconds(2))
+        #expect(bar != nil, "the pointer on the bar keeps it open")
+        icon("Copy as image").mouseExited(with: click(.mouseMoved, .zero))
+        #expect(tip == nil)
+        icon("Text copied").performClick(nil)
+        #expect(overlays.isEmpty)
+        capture.dismiss()
+    }
+
+    @Test func imageIconCopiesThePicture() async throws {
+        let capture = try await capture()
+        icon("Copy as image").performClick(nil)
+        #expect(overlays.isEmpty)
+        #expect(Preferences.board.data(forType: .png) != nil)
+        #expect(try store.items().map(\.kind) == [.image, .text])
+        capture.dismiss()
+    }
+
+    @Test func imageIconReportsABrokenStore() async throws {
+        let capture = try await capture()
+        try store.db.script("DROP TABLE item")
+        icon("Copy as image").performClick(nil)
+        #expect(overlays.isEmpty)
+        capture.dismiss()
+    }
+
+    @Test func groupIconPutsTheCopyInAGroup() async throws {
+        let group = try store.addGroup("Bills")
+        let capture = try await capture()
+        icon("Add to group").performClick(nil)
+        #expect(menus == [["Bills", "", "New Group…"]] && bar != nil)
+        choice = "Bills"
+        icon("Add to group").performClick(nil)
+        #expect(overlays.isEmpty)
+        #expect(try store.items()[0].group == group)
+        capture.dismiss()
+    }
+
+    @Test func groupIconCanMakeANewGroup() async throws {
+        let capture = try await capture()
+        choice = "New Group…"
+        icon("Add to group").performClick(nil)
+        #expect(try store.groups().isEmpty)
+        answer = { alert in
+            (alert.accessoryView as! NSTextField).stringValue = "  "
+            return .alertFirstButtonReturn
+        }
+        icon("Add to group").performClick(nil)
+        #expect(try store.groups().isEmpty)
+        answer = { alert in
+            (alert.accessoryView as! NSTextField).stringValue = " Bills "
+            return .alertFirstButtonReturn
+        }
+        icon("Add to group").performClick(nil)
+        #expect(try store.groups().map(\.name) == ["Bills"])
+        #expect(try store.items()[0].group != nil && overlays.isEmpty)
+        capture.dismiss()
+    }
+
+    @Test func pictureWithoutTextIsCopiedAsAnImage() async throws {
+        System.picture = { _, _ in picture("") }
+        let capture = try await capture()
+        #expect(icons.map(\.label) == ["Image copied", "Add to group"])
+        #expect(Preferences.board.data(forType: .png) != nil)
+        icon("Image copied").performClick(nil)
+        #expect(try store.items().count == 1)
+        capture.dismiss()
+    }
+
+    @Test func darkPicturesAndReducedMotionWorkNearTheScreenEdge() async throws {
+        System.reducesMotion = { true }
+        System.picture = { _, _ in picture("White on black", dark: true) }
+        let capture = try await capture(NSRect(x: 0, y: 0, width: 300, height: NSScreen.screens[0].frame.height))
+        #expect(Preferences.board.string(forType: .string) == "White on black")
+        #expect(bar!.frame.minY >= NSScreen.screens[0].frame.minY)
+        mouse = NSPoint(x: 100, y: 100)
+        try await until("the bar shows") { self.bar?.ignoresMouseEvents == false }
+        icon("Text copied").mouseEntered(with: click(.mouseMoved, .zero))
+        #expect(tip == "Text copied")
+        capture.dismiss()
+    }
+
+    @Test func aFailedPictureClosesTheCapture() async throws {
+        struct Broken: Error {}
+        System.picture = { _, _ in throw Broken() }
+        let capture = Capture(store: store)
+        capture.begin(selecting: area)
+        #expect(!overlays.isEmpty)
+        try await until("the capture closes") { self.overlays.isEmpty }
+        #expect(try store.items().isEmpty)
+    }
+
+    @Test func aSlowCaptureClosesAndCopiesNothing() async throws {
+        Capture.patience = 0.3
+        System.picture = { _, _ in
+            try await Task.sleep(for: .milliseconds(800))
+            return picture("Too late")
+        }
+        let capture = Capture(store: store)
+        capture.begin(selecting: area)
+        try await until("the capture closes") { self.overlays.isEmpty }
+        #expect(asked == ["report: the capture failed"])
+        try await Task.sleep(for: .milliseconds(1200))
+        #expect(try store.items().isEmpty && overlays.isEmpty)
+        capture.dismiss()
+    }
+
+    @Test func aDismissedCaptureCopiesNothing() async throws {
+        var taken = false
+        System.picture = { _, _ in
+            taken = true
+            try await Task.sleep(for: .milliseconds(200))
+            return picture("Too late")
+        }
+        let capture = Capture(store: store)
+        capture.begin(selecting: area)
+        try await until("the picture starts") { taken }
+        capture.dismiss()
+        try await Task.sleep(for: .milliseconds(900))
+        #expect(try store.items().isEmpty)
+    }
+
+    @Test func aPersonDragsOrCancels() async throws {
+        let capture = Capture(store: store)
+        capture.begin()
+        var view: NSView { overlays[0].contentView! }
+        #expect(view.acceptsFirstResponder && view.acceptsFirstMouse(for: nil))
+        view.resetCursorRects()
+        view.mouseMoved(with: click(.mouseMoved, .zero))
+        view.mouseDown(with: click(.leftMouseDown, NSPoint(x: 100, y: 100)))
+        view.mouseDragged(with: click(.leftMouseDragged, NSPoint(x: 103, y: 103)))
+        view.mouseUp(with: click(.leftMouseUp, NSPoint(x: 103, y: 103)))
+        #expect(!overlays.isEmpty, "a click without a drag keeps the selection open")
+        view.keyDown(with: key("a"))
+        #expect(!overlays.isEmpty)
+        view.keyDown(with: key("\u{1b}", 53))
+        #expect(overlays.isEmpty)
+        capture.begin()
+        view.rightMouseDown(with: click(.rightMouseDown, .zero))
+        #expect(overlays.isEmpty)
+        capture.begin()
+        view.cancelOperation(nil)
+        #expect(overlays.isEmpty)
+
+        capture.begin()
+        view.mouseDown(with: click(.leftMouseDown, NSPoint(x: 400, y: 400)))
+        view.mouseDragged(with: click(.leftMouseDragged, NSPoint(x: 330, y: 300)))
+        view.mouseUp(with: click(.leftMouseUp, NSPoint(x: 330, y: 300)))
+        try await until("the result shows", 60) { self.bar != nil }
+        #expect(Preferences.board.string(forType: .string) == "Hello from the screen")
+        capture.dismiss()
+    }
+
+    @Test func captureNeedsThePermission() {
+        System.canCapture = { false }
+        let capture = Capture(store: store)
+        capture.begin()
+        capture.begin()
+        #expect(overlays.isEmpty)
+        #expect(asked.filter { $0 == "capture" }.count == 2)
+        #expect(asked.last?.hasSuffix("Privacy_ScreenCapture") == true)
+    }
+}

@@ -4,4 +4,5 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 bin/build
 pkill -x Requeue || true
+while pgrep -x Requeue >/dev/null; do sleep 0.1; done
 open build/Requeue.app

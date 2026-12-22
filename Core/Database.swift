@@ -24,7 +24,6 @@ final class Database {
         DatabaseError(description: String(cString: sqlite3_errmsg(db)))
     }
 
-    var changes: Int { Int(sqlite3_changes(db)) }
     var lastID: Int64 { sqlite3_last_insert_rowid(db) }
 
     func script(_ sql: String) throws {
@@ -68,7 +67,6 @@ final class Database {
             case let v as String: sqlite3_bind_text(statement, i, v, -1, transient)
             case let v as Int64: sqlite3_bind_int64(statement, i, v)
             case let v as Int: sqlite3_bind_int64(statement, i, Int64(v))
-            case let v as Bool: sqlite3_bind_int64(statement, i, v ? 1 : 0)
             case let v as Double: sqlite3_bind_double(statement, i, v)
             case let v as Data:
                 _ = v.withUnsafeBytes { sqlite3_bind_blob(statement, i, $0.baseAddress, Int32(v.count), transient) }

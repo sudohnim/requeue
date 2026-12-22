@@ -61,6 +61,7 @@ struct Shortcut: Equatable {
 }
 
 final class HotKeys {
+    private var handler: EventHandlerRef?
     private var refs: [EventHotKeyRef?] = []
     private var actions: [UInt32: () -> Void] = [:]
 
@@ -75,7 +76,12 @@ final class HotKeys {
                     MemoryLayout<EventHotKeyID>.size, nil, &id)
                 Unmanaged<HotKeys>.fromOpaque(me!).takeUnretainedValue().actions[id.id]?()
                 return noErr
-            }, 1, &type, Unmanaged.passUnretained(self).toOpaque(), nil)
+            }, 1, &type, Unmanaged.passUnretained(self).toOpaque(), &handler)
+    }
+
+    deinit {
+        clear()
+        RemoveEventHandler(handler)
     }
 
     func set(_ keys: [(Shortcut, () -> Void)]) {

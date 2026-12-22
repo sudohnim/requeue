@@ -5,7 +5,9 @@ import Foundation
 /// Row ids grow with recency, so every list reads in id order without a sort.
 public final class Store: @unchecked Sendable {
     public static let changed = Notification.Name("RequeueStoreChanged")
-    public static let groupColors = ["#2F7DE1", "#E9A923", "#23A06B", "#8B5CD6", "#D6568C", "#3AA6B9"]
+    public static let groupColors = [
+        "#0A6CFF", "#FFC400", "#079A44", "#E0202B", "#7A3CFF", "#FF8A00", "#E91E82", "#008FB3",
+    ]
 
     let db: Database
     private let queue = DispatchQueue(label: "requeue.store")
@@ -29,11 +31,10 @@ public final class Store: @unchecked Sendable {
             CREATE TABLE IF NOT EXISTS item (
                 id INTEGER PRIMARY KEY, uuid TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, title TEXT NOT NULL,
                 body TEXT NOT NULL, app TEXT NOT NULL, created REAL NOT NULL,
-                grp INTEGER REFERENCES grp(id) ON DELETE SET NULL, pinned INTEGER NOT NULL DEFAULT 0,
+                grp INTEGER REFERENCES grp(id) ON DELETE SET NULL,
                 hash TEXT NOT NULL UNIQUE, rich BLOB, rich_type TEXT, blob TEXT,
                 width INTEGER NOT NULL DEFAULT 0, height INTEGER NOT NULL DEFAULT 0, bytes INTEGER NOT NULL);
             CREATE INDEX IF NOT EXISTS item_grp ON item(grp, id) WHERE grp IS NOT NULL;
-            CREATE INDEX IF NOT EXISTS item_pinned ON item(id) WHERE pinned = 1;
             CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(
                 title, body, app, content='item', content_rowid='id', prefix='2 3',
                 tokenize='unicode61 remove_diacritics 2');
@@ -110,7 +111,7 @@ public final class Store: @unchecked Sendable {
         if words.isEmpty && !text.allSatisfy(\.isWhitespace) { return [] }
         let searching = !words.isEmpty
         var sql = """
-            SELECT i.id, i.uuid, i.kind, i.title, substr(i.body, 1, 600), i.app, i.created, i.grp, i.pinned, i.blob,
+            SELECT i.id, i.uuid, i.kind, i.title, substr(i.body, 1, 600), i.app, i.created, i.grp, i.blob,
             i.width, i.height FROM
             """
         sql += searching ? " search s CROSS JOIN item i ON i.id = s.rowid WHERE search MATCH ?1 AND s.rowid < ?2"
@@ -118,7 +119,6 @@ public final class Store: @unchecked Sendable {
         var group: Int64?
         switch filter {
         case .all: sql += " AND ?3 IS NULL"
-        case .pinned: sql += " AND i.pinned = 1 AND ?3 IS NULL"
         case .group(let id):
             sql += " AND i.grp = ?3"
             group = id
@@ -129,8 +129,8 @@ public final class Store: @unchecked Sendable {
                 Item(
                     id: r.int(0), uuid: r.string(1), kind: Kind(rawValue: r.string(2)) ?? .text, title: r.string(3),
                     body: r.string(4), app: r.string(5), created: Date(timeIntervalSince1970: r.double(6)),
-                    group: r.isNull(7) ? nil : r.int(7), pinned: r.int(8) == 1, blob: r.optional(9),
-                    width: Int(r.int(10)), height: Int(r.int(11)))
+                    group: r.isNull(7) ? nil : r.int(7), blob: r.optional(8),
+                    width: Int(r.int(9)), height: Int(r.int(10)))
             }
         }
     }
@@ -141,10 +141,6 @@ public final class Store: @unchecked Sendable {
                 ($0.string(0), $0.data(1), $0.optional(2))
             }.first
         }
-    }
-
-    public func setPinned(_ id: Int64, _ on: Bool) throws {
-        try write { try db.run("UPDATE item SET pinned = ? WHERE id = ?", on, id) }
     }
 
     public func setGroup(_ id: Int64, _ group: Int64?) throws {
@@ -166,10 +162,10 @@ public final class Store: @unchecked Sendable {
         }
     }
 
-    /// Removes old items, then the oldest ones above the size limit. Pinned and grouped items stay.
+    /// Removes old items, then the oldest ones above the size limit. Grouped items stay.
     public func expire(olderThan age: TimeInterval?, limit: Int, now: Date = Date()) throws {
         try write {
-            let loose = "pinned = 0 AND grp IS NULL"
+            let loose = "grp IS NULL"
             if let age {
                 try db.run("DELETE FROM item WHERE \(loose) AND created < ?", now.timeIntervalSince1970 - age)
             }
@@ -212,6 +208,10 @@ public final class Store: @unchecked Sendable {
                 Self.groupColors[count % Self.groupColors.count])
             return db.lastID
         }
+    }
+
+    public func colorGroup(_ id: Int64, _ color: String) throws {
+        try write { try db.run("UPDATE grp SET color = ? WHERE id = ?", color, id) }
     }
 
     public func renameGroup(_ id: Int64, _ name: String) throws {

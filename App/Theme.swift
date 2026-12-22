@@ -8,6 +8,11 @@ extension NSColor {
             alpha: 1)
     }
 
+    /// The text color that reads best on this color.
+    var onTop: NSColor {
+        redComponent * 0.299 + greenComponent * 0.587 + blueComponent * 0.114 > 0.6 ? NSColor(hex: "#17181A") : .white
+    }
+
     static func pair(_ light: NSColor, _ dark: NSColor) -> NSColor {
         NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light }
     }
@@ -22,8 +27,7 @@ enum Theme {
     static let card = NSColor.pair(.white, NSColor(hex: "#2A2C30"))
     static let cardEdge = NSColor.pair(NSColor(white: 0.09, alpha: 0.09), NSColor(white: 1, alpha: 0.10))
     static let well = NSColor.pair(NSColor(hex: "#EEF0F3"), NSColor(hex: "#35373C"))
-    static let window = NSColor.pair(NSColor(hex: "#F5F6F7"), NSColor(hex: "#1E2023"))
-    static let glass = NSColor.pair(NSColor(hex: "#F3F4F6").withAlphaComponent(0.7), NSColor(hex: "#1E2023").withAlphaComponent(0.5))
+    static let glass = NSColor.pair(NSColor(hex: "#F3F4F6").withAlphaComponent(0.25), NSColor(hex: "#1E2023").withAlphaComponent(0.20))
     static let hover = NSColor.pair(NSColor(white: 0.09, alpha: 0.06), NSColor(white: 1, alpha: 0.08))
     static let selected = NSColor.pair(NSColor(white: 0.09, alpha: 0.10), NSColor(white: 1, alpha: 0.16))
     static let off = NSColor.pair(NSColor(hex: "#A9ADB4"), NSColor(hex: "#5A5D64"))
@@ -34,10 +38,20 @@ enum Theme {
             .withSymbolConfiguration(.init(pointSize: size, weight: weight))!
     }
 
-    static func dot(_ hex: String, _ size: CGFloat = 9) -> NSImage {
+    static func dot(_ hex: String, _ size: CGFloat = 9, checked: Bool = false) -> NSImage {
         NSImage(size: NSSize(width: size, height: size), flipped: false) { rect in
             NSColor(hex: hex).setFill()
             NSBezierPath(ovalIn: rect).fill()
+            guard checked else { return true }
+            let check = NSBezierPath()
+            check.move(to: NSPoint(x: size * 0.29, y: size * 0.5))
+            check.line(to: NSPoint(x: size * 0.44, y: size * 0.34))
+            check.line(to: NSPoint(x: size * 0.71, y: size * 0.67))
+            check.lineWidth = size * 0.1
+            check.lineCapStyle = .round
+            check.lineJoinStyle = .round
+            NSColor(hex: hex).onTop.setStroke()
+            check.stroke()
             return true
         }
     }
@@ -73,13 +87,11 @@ enum Octopus {
     }
 
     /// The four arm tips that hold the edge in a peek.
-    static func hands() -> CGPath {
-        let p = CGMutablePath()
-        for (x, end) in [(4.38, 19.62), (8.48, 20.86), (23.52, 20.86), (27.62, 19.62)] {
+    static func hands() -> [CGPath] {
+        [(4.38, 19.62), (8.48, 20.86), (23.52, 20.86), (27.62, 19.62)].map { x, end in
             let tip = CGRect(x: x - 1.38, y: 15.76, width: 2.76, height: end - 14.38)
-            p.addRoundedRect(in: tip, cornerWidth: 1.38, cornerHeight: 1.38)
+            return CGPath(roundedRect: tip, cornerWidth: 1.38, cornerHeight: 1.38, transform: nil)
         }
-        return p
     }
 
     static func eyes(_ radius: CGFloat = 1.9) -> CGPath { dots([12.2, 19.8], eyeLine, radius) }
