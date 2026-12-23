@@ -10,7 +10,7 @@ private final class KeyPanel: NSPanel {
 }
 
 /// With a mouse, macOS uses scroll bars that take space, also when they are hidden.
-private final class Shelf: NSScrollView {
+final class Shelf: NSScrollView {
     init() { super.init(frame: .zero) }
     required init?(coder: NSCoder) { nil }
     override var scrollerStyle: NSScroller.Style {
@@ -22,10 +22,10 @@ private final class Shelf: NSScrollView {
 /// The pages that the main panel shows in place of the history.
 enum Page: String {
     case settings = "Settings"
-    case login = "Sign In"
+    case sync = "Sync"
 
     init?(name: String) {
-        guard let page = ["settings": Page.settings, "login": .login][name] else { return nil }
+        guard let page = ["settings": Page.settings, "sync": .sync][name] else { return nil }
         self = page
     }
 }
@@ -315,12 +315,17 @@ final class MainPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollec
             (view as? SettingsView)?.recording = { [weak self] in self?.back.keyEquivalent = $0 ? "" : "\u{1b}" }
             view.translatesAutoresizingMaskIntoConstraints = false
             glass.addSubview(view)
+            (view as? SyncView)?.resized = { [weak self] in self?.fit() }
             NSLayoutConstraint.activate([
                 view.centerXAnchor.constraint(equalTo: glass.centerXAnchor),
                 view.widthAnchor.constraint(lessThanOrEqualTo: glass.widthAnchor, constant: -38),
                 view.topAnchor.constraint(equalTo: glass.topAnchor, constant: Self.header),
             ])
         }
+        fit()
+    }
+
+    private func fit() {
         guard panel.isVisible, !closing, panel.frame.size != rest.size else { return }
         NSAnimationContext.runAnimationGroup {
             $0.duration = System.reducesMotion() ? 0 : 0.18
@@ -396,6 +401,11 @@ final class MainPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollec
             menu.addItem(row)
             menu.addItem(.separator())
             menu.addItem(ActionItem("Rename…") { [weak self] in self?.name(group) })
+            if Preferences.account != nil {
+                menu.addItem(ActionItem("Sync on All Macs", on: group.syncs) { [weak self] in
+                    self?.change { try self?.store.setSyncs(group.id, !group.syncs) }
+                })
+            }
             menu.addItem(ActionItem("Delete Group") { [weak self] in self?.change { try self?.store.deleteGroup(group.id) } })
             button.menu = menu
             views.append(button)

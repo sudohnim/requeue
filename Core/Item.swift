@@ -22,6 +22,8 @@ public struct Group: Equatable, Sendable {
     public var id: Int64
     public var name: String
     public var color: String
+    /// The items of this group are on all Macs of the account.
+    public var syncs = false
 }
 
 public enum Filter: Equatable, Sendable {

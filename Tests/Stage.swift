@@ -19,6 +19,8 @@ import Testing
     }()
 
     static var current: AppTests?
+    /// The real calls, for the tests with a real relay.
+    static let network = (fetch: System.fetch, events: System.events)
     let store: Store
     var asked: [String] = []
     /// What each alert and each menu gets as its answer.
@@ -29,10 +31,11 @@ import Testing
     var session: String?
     var requests: [URLRequest] = []
     /// What the relay answers to each request.
-    var reply = (200, #"{"token": "secret", "email": "ana@example.com"}"#)
+    var reply = (200, #"{"token": "secret", "device": "one", "email": "ana@example.com"}"#)
 
     init() async throws {
         Self.ready
+        _ = Self.network
         // A click before the event loop runs would start the loop inside the click, and never return.
         while !NSApp.isRunning { try await Task.sleep(for: .milliseconds(10)) }
         NSApp.windows.forEach { $0.orderOut(nil) }
@@ -66,6 +69,7 @@ import Testing
             let answer = HTTPURLResponse(url: request.url!, statusCode: reply.0, httpVersion: nil, headerFields: nil)!
             return (Data(reply.1.utf8), answer)
         }
+        System.events = { _ in throw URLError(.notConnectedToInternet) }
         System.report = { [unowned self] message, _ in asked.append("report: \(message)") }
         System.quit = { [unowned self] in asked.append("quit") }
         System.mouse = { [unowned self] in mouse }

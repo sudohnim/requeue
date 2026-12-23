@@ -10,8 +10,8 @@ public final class Store: @unchecked Sendable {
     ]
 
     let db: Database
-    private let queue = DispatchQueue(label: "requeue.store")
-    private let blobs: URL
+    let queue = DispatchQueue(label: "requeue.store")
+    let blobs: URL
 
     public init(directory: URL) throws {
         blobs = directory.appending(path: "blobs")
@@ -51,9 +51,13 @@ public final class Store: @unchecked Sendable {
                 INSERT INTO search(rowid, title, body, app) VALUES (new.id, new.title, new.body, new.app);
             END;
             """)
+        if try db.rows("SELECT 1 FROM pragma_table_info('grp') WHERE name = 'syncs'", map: { $0.int(0) }).isEmpty {
+            try db.script("ALTER TABLE grp ADD COLUMN syncs INTEGER NOT NULL DEFAULT 0")
+        }
+        try db.script(Self.syncSchema)
     }
 
-    private func write<T>(_ work: () throws -> T) rethrows -> T {
+    func write<T>(_ work: () throws -> T) rethrows -> T {
         let value = try queue.sync(execute: work)
         DispatchQueue.main.async { NotificationCenter.default.post(name: Self.changed, object: self) }
         return value
@@ -178,7 +182,7 @@ public final class Store: @unchecked Sendable {
         }
     }
 
-    private func sweep() throws {
+    func sweep() throws {
         let used = Set(try db.rows("SELECT blob FROM item WHERE blob IS NOT NULL") { $0.string(0) })
         for file in try FileManager.default.contentsOfDirectory(at: blobs, includingPropertiesForKeys: nil)
         where !used.contains(file.deletingPathExtension().lastPathComponent) {
@@ -193,8 +197,8 @@ public final class Store: @unchecked Sendable {
 
     public func groups() throws -> [Group] {
         try queue.sync {
-            try db.rows("SELECT id, name, color FROM grp ORDER BY id") {
-                Group(id: $0.int(0), name: $0.string(1), color: $0.string(2))
+            try db.rows("SELECT id, name, color, syncs FROM grp ORDER BY id") {
+                Group(id: $0.int(0), name: $0.string(1), color: $0.string(2), syncs: $0.int(3) == 1)
             }
         }
     }

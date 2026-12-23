@@ -10,7 +10,7 @@ Use these words in code, in the interface and in commit messages.
 - **Item**: one entry in the history, with a `Kind`: text, code, link, color, image or file.
 - **Clip**: a copy that is not stored yet.
 - **Group**: a named, colored set of items. An item is in one group or in none.
-- **Main panel**: the panel at the bottom of the screen. It shows the history or one page: the settings or the sign-in.
+- **Main panel**: the panel at the bottom of the screen. It shows the history or one page: the settings or sync.
 - **Card**: the view of one item in the main panel.
 - **Capture**: a selection on the screen that becomes text or an image.
 - **Bar**: the row of icons below a capture.
@@ -19,7 +19,8 @@ Use these words in code, in the interface and in commit messages.
 - **Guide**: the window that shows a new person each part of the app. The settings open it again, as "Tutorial".
 - **Taco**: the octopus. Taco speaks only in the guide.
 - **Relay**: the server in `relay/`. It signs people in and passes sealed items between their Macs.
-- **Approved Mac**: a Mac that holds the key of the account, sealed for it by another Mac or opened with the recovery phrase.
+- **Approved Mac**: a Mac that holds the key of the account, sealed for it by another Mac or opened with the recovery key.
+- **Recovery key**: 24 letters and digits that open the account when no approved Mac is left.
 
 There are no pins. A person who wants to keep an item puts it in a group.
 
@@ -31,7 +32,10 @@ These rules must stay true:
 - Items in a group do not expire. `Delete All` deletes them too.
 - Deleted content leaves the disk: `secure_delete` is on, and image files without an item are removed.
 - The app works without an account. It makes no network request until a person signs in.
-- The history stays on this Mac. Sync is not built yet.
+- Only the groups that a person chooses sync. The rest of the history stays on this Mac. Files never sync, because they are only paths.
+- The newest edit of an item or a group wins, and deletions sync.
+- A copy and a paste never wait for the relay. Changes wait in the `outbox` table while the relay is away.
+- A new Mac needs a code that a person reads on it and types on an approved Mac. The person then confirms on the new Mac.
 - The relay never gets readable content or an open key. A sign-in alone does not open the data.
 - The app has no Dock icon and does not take the focus from the active app.
 
@@ -52,6 +56,10 @@ Files to know:
 - `App/Guide.swift`: the guide, one step at a time.
 - `App/LoginView.swift`: the sign-in page and its buttons.
 - `App/Account.swift`: the sign-in through the browser. A link, `requeue://login`, brings a one-time code back.
+- `App/Sync.swift`: the sync engine: the event stream, the exchange of changes, and the approval of a Mac. `App/Relay.swift` has its requests.
+- `App/SyncView.swift`: the sync page.
+- `Core/Changes.swift`: the triggers that write the outbox, and how a change of another Mac reaches the store.
+- `Core/Seal.swift`: all encryption: the account key, the recovery key, and the code between two Macs.
 - `App/Capture.swift`: the selection, the screenshot, and the bar.
 - `App/System.swift`: each macOS call that blocks, needs a permission, or acts outside the app. Tests replace them.
 - `App/Theme.swift`: every color, and the octopus.
@@ -95,7 +103,7 @@ These variables make a separate copy of the app:
 
 - `REQUEUE_HOME`: the data folder. It also selects separate preferences, prints timings, and stops Cmd+V and permission prompts.
 - `REQUEUE_BOARD`: the name of a private pasteboard.
-- `REQUEUE_OPEN`: what opens at the start: `main`, `settings`, `login`, `guide0` to `guide5`, or a capture area such as `{{200,300},{400,120}}`.
+- `REQUEUE_OPEN`: what opens at the start: `main`, `settings`, `sync`, `guide0` to `guide5`, or a capture area such as `{{200,300},{400,120}}`.
 - `REQUEUE_DARK`: dark mode.
 - `REQUEUE_RELAY`: the address of another relay.
 - `REQUEUE_KEYS`: lets the test copy take the keyboard. Without it, the person at the Mac can continue to type.

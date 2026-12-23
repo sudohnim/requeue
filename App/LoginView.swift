@@ -30,6 +30,8 @@ final class LargeButton: NSButton {
 
     required init?(coder: NSCoder) { nil }
     override var intrinsicContentSize: NSSize { NSSize(width: width, height: 40) }
+    /// Vibrancy makes the text gray.
+    override var allowsVibrancy: Bool { false }
     override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsetsZero }
     override var focusRingMaskBounds: NSRect { bounds }
     override func drawFocusRingMask() { shape.fill() }
@@ -65,26 +67,32 @@ final class LargeButton: NSButton {
     }
 }
 
-/// The sign-in page. The browser does the rest.
-final class LoginView: NSStackView {
-    static let title = "Use Requeue on all your Macs"
-    static let text = "You choose the groups that sync. This Mac locks each copy before it leaves, so nobody else can read it."
-
-    init() {
+/// Taco, a few words, and what to do.
+class Banner: NSStackView {
+    init(_ title: String, _ text: String, _ control: NSView) {
         super.init(frame: .zero)
         let mascot = NSImageView(image: Octopus.image(96))
-        let title = label(Self.title, .systemFont(ofSize: 20, weight: .semibold))
-        let text = label(Self.text, .systemFont(ofSize: 13), Theme.mute)
+        let text = label(text, .systemFont(ofSize: 13), Theme.mute)
         text.widthAnchor.constraint(equalToConstant: 330).isActive = true
-        let words = NSStackView(views: [title, text])
+        let words = NSStackView(views: [label(title, .systemFont(ofSize: 20, weight: .semibold)), text])
         words.orientation = .vertical
         words.alignment = .leading
         words.spacing = 6
-        setViews([mascot, words, SignInButtons()], in: .center)
+        setViews([mascot, words, control], in: .center)
         setCustomSpacing(20, after: mascot)
         setCustomSpacing(56, after: words)
         heightAnchor.constraint(equalToConstant: 148).isActive = true
     }
+
+    required init?(coder: NSCoder) { nil }
+}
+
+/// The sign-in page. The browser does the rest.
+final class LoginView: Banner {
+    static let title = "Use Requeue on all your Macs"
+    static let text = "You choose the groups that sync. This Mac locks each copy before it leaves, so nobody else can read it."
+
+    init() { super.init(Self.title, Self.text, SignInButtons()) }
 
     required init?(coder: NSCoder) { nil }
 }

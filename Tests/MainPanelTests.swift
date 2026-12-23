@@ -8,21 +8,25 @@ extension AppTests {
     /// The main panel, plus short names for what a person does with it.
     @MainActor final class PanelDriver {
         let main: MainPanel
+        let sync: Sync
         var guides = 0
         var saves = true
         var recording: [Bool] = []
 
-        init(_ store: Store) {
+        init(_ store: Store, _ sync: Sync? = nil) {
+            let sync = sync ?? Sync(store: store)
+            self.sync = sync
+            sync.start()
             weak var me: PanelDriver?
             main = MainPanel(store: store) { page in
                 let recorder: (Bool) -> Void = { me?.recording.append($0) }
-                let signIn: () -> Void = { me?.main.show(.login) }
                 return switch page {
                 case .settings:
                     SettingsView(
-                        store: store, saves: true, setSaves: { me?.saves = $0 }, recorder: recorder, signIn: signIn,
+                        store: store, sync: sync, saves: true, setSaves: { me?.saves = $0 }, recorder: recorder,
+                        openSync: { me?.main.show(.sync) },
                         tutorial: { me?.guides += 1 })
-                case .login: LoginView()
+                case .sync: SyncView(store: store, sync: sync)
                 }
             }
             me = self

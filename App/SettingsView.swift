@@ -81,11 +81,18 @@ final class ShortcutButton: NSButton {
     }
 }
 
-private final class RowGroup: NSView {
+/// Row lists start at the top.
+private final class TopClip: NSClipView {
+    init() { super.init(frame: .zero) }
+    required init?(coder: NSCoder) { nil }
+    override var isFlipped: Bool { true }
+}
+
+final class RowGroup: NSView {
     override var wantsUpdateLayer: Bool { true }
     private(set) var titles: [NSTextField] = []
 
-    init(_ rows: [(String, NSView)]) {
+    init(_ rows: [(String, NSView)], truncates: Bool = false) {
         super.init(frame: .zero)
         wantsLayer = true
         let stack = NSStackView()
@@ -93,18 +100,30 @@ private final class RowGroup: NSView {
         stack.spacing = 0
         stack.alignment = .leading
         stack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(stack)
+        let scroll = Shelf()
+        scroll.drawsBackground = false
+        scroll.verticalScrollElasticity = rows.count > 4 ? .allowed : .none
+        scroll.contentView = TopClip()
+        scroll.contentView.drawsBackground = false
+        scroll.documentView = stack
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(scroll)
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
-            stack.topAnchor.constraint(equalTo: topAnchor),
-            stack.bottomAnchor.constraint(equalTo: bottomAnchor),
+            scroll.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
+            scroll.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
+            scroll.topAnchor.constraint(equalTo: topAnchor),
+            scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
+            scroll.heightAnchor.constraint(equalToConstant: CGFloat(min(rows.count, 4) * 49 - 1)),
+            stack.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
+            stack.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
+            stack.widthAnchor.constraint(equalTo: scroll.widthAnchor),
         ])
         for (n, (label, control)) in rows.enumerated() {
             let title = NSTextField(labelWithString: label)
             title.font = .systemFont(ofSize: 13)
             titles.append(title)
-            title.setContentCompressionResistancePriority(.required, for: .horizontal)
+            title.lineBreakMode = .byTruncatingTail
+            title.setContentCompressionResistancePriority(truncates ? .defaultLow : .required, for: .horizontal)
             let row = NSStackView(views: [title, NSView(), control])
             row.heightAnchor.constraint(equalToConstant: 48).isActive = true
             if n > 0 {
@@ -140,8 +159,8 @@ final class SettingsView: NSStackView {
     private var question: NSTextField?
 
     init(
-        store: Store, saves: Bool, setSaves: @escaping (Bool) -> Void, recorder: @escaping (Bool) -> Void,
-        signIn: @escaping () -> Void, tutorial: @escaping () -> Void
+        store: Store, sync: Sync, saves: Bool, setSaves: @escaping (Bool) -> Void, recorder: @escaping (Bool) -> Void,
+        openSync: @escaping () -> Void, tutorial: @escaping () -> Void
     ) {
         self.store = store
         super.init(frame: .zero)
@@ -177,7 +196,7 @@ final class SettingsView: NSStackView {
             ]),
             RowGroup([
                 ("Delete items after", keep), ("Ignored apps", ignored), ("Delete all items", delete),
-                ("Sync", account(signIn)),
+                ("Sync", account(sync, openSync)),
             ]),
             RowGroup([
                 ("Pasting", access(System.canPaste(), "Allow pasting", Paster.ask)),
@@ -197,19 +216,10 @@ final class SettingsView: NSStackView {
 
     required init?(coder: NSCoder) { nil }
 
-    private func account(_ signIn: @escaping () -> Void) -> NSView {
-        guard let name = Preferences.account else { return BlockButton("Sign In…") { _ in signIn() } }
-        let label = NSTextField(labelWithString: name)
-        label.textColor = Theme.mute
-        label.lineBreakMode = .byTruncatingMiddle
-        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let row = NSStackView()
+    private func account(_ sync: Sync, _ open: @escaping () -> Void) -> NSView {
+        guard sync.look.stage != .signedOut else { return button("Sign In…", "Sign In…", open) }
+        let row = NSStackView(views: [SyncStatus(sync), button("Open", "Open sync", open)])
         row.spacing = 8
-        let out = BlockButton("Sign Out") { [weak row] _ in
-            Account.signOut()
-            row?.setViews([BlockButton("Sign In…") { _ in signIn() }], in: .trailing)
-        }
-        row.setViews([label, out], in: .trailing)
         return row
     }
 
@@ -228,7 +238,7 @@ final class SettingsView: NSStackView {
 
     /// The question replaces the button, because a dialog closes the panel.
     private func askToDelete(_ asking: Bool) {
-        question?.stringValue = asking ? "Groups too. No undo." : "Delete all items"
+        question?.stringValue = asking ? (Preferences.account == nil ? "Groups too. No undo." : "On all Macs. No undo.") : "Delete all items"
         guard asking else {
             return delete.setViews([BlockButton("Delete…") { [weak self] _ in self?.askToDelete(true) }], in: .trailing)
         }

@@ -42,7 +42,7 @@ final class Guide: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     private static let below: CGFloat = 300
 
     private let store: Store
-    private let showPanel: () -> Void
+    private let showPanel: (Page?) -> Void
     private let recorder: (Bool) -> Void
     private let window = GuideWindow(
         contentRect: NSRect(origin: .zero, size: Guide.size), styleMask: [.titled, .closable, .fullSizeContentView],
@@ -63,7 +63,7 @@ final class Guide: NSObject, NSWindowDelegate, NSTextFieldDelegate {
 
     var isOpen: Bool { window.isVisible }
 
-    init(store: Store, showPanel: @escaping () -> Void, recorder: @escaping (Bool) -> Void) {
+    init(store: Store, showPanel: @escaping (Page?) -> Void, recorder: @escaping (Bool) -> Void) {
         self.store = store
         self.showPanel = showPanel
         self.recorder = recorder
@@ -149,7 +149,7 @@ final class Guide: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         guard new == .paste, by > 0 else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self] in
             guard let self, step == .paste, isOpen else { return }
-            showPanel()
+            showPanel(nil)
         }
     }
 
@@ -194,7 +194,7 @@ final class Guide: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         case .sync:
             if let account = Preferences.account {
                 say("You're signed in", account)
-                set([])
+                set([BlockButton("Choose Groups…") { [showPanel] _ in showPanel(.sync) }])
             } else {
                 say(LoginView.title, LoginView.text)
                 set([SignInButtons()])

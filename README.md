@@ -75,10 +75,24 @@ Click the gear in the main panel.
 Requeue deletes items after 30 days, unless they are in a group.
 You can change that time, ignore some apps, stop new copies, or delete everything.
 
+## Sync
+
+You can keep groups equal on up to ten Macs.
+
+1. Open the settings, then Sync, and sign in.
+2. Save the recovery key in your password manager.
+3. Turn on each group that you want on all your Macs.
+4. Sign in on your other Mac. It shows a code.
+5. Press Add next to that Mac on the first one, and type the code.
+
+Your Mac encrypts each item before it leaves, so the server cannot read it.
+If you lose all your Macs, the recovery key opens your groups again. Without it, nobody can open them.
+Files do not sync, because Requeue keeps only their location.
+
 ## Privacy
 
 Requeue needs no account and has no analytics.
-It uses the network only if you sign in, and your history stays on your Mac. Sync between Macs is not ready yet.
+It uses the network only if you sign in, and then it sends only the groups that you choose.
 It skips copies that password managers mark as private, and it ignores Passwords and Keychain Access.
 Your history is in `~/Library/Application Support/Requeue`, and only your user account can read that folder.
 The history is not encrypted, so turn on FileVault.

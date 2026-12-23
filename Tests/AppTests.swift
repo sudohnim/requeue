@@ -98,9 +98,9 @@ extension AppTests {
 
         Account.signIn(with: .google)
         app.application(NSApp, open: [URL(string: "requeue://login?code=abc")!])
-        try await until("the settings show") { panel?.contentView!.all(SettingsView.self).count == 1 }
+        try await until("the sync page shows") { panel?.contentView!.all(SyncView.self).count == 1 }
         control("Sign Out").performClick(nil)
-        control("Sign In…").performClick(nil)
+        try await until("the login shows") { panel?.contentView!.all(LoginView.self).count == 1 }
         Account.signIn(with: .google)
         app.application(NSApp, open: [URL(string: "requeue://login")!])
         try await until("the login shows the problem") { Account.failed && panel?.contentView!.all(LoginView.self).count == 1 }
@@ -255,12 +255,12 @@ extension AppTests {
         let panels = (0..<3).map { _ in PanelDriver(store) }
         panels[0].main.open()
         panels[1].main.open(.settings)
-        panels[2].main.open(.login)
+        panels[2].main.open(.sync)
         let capture = Capture(store: store)
         capture.begin(selecting: NSRect(x: 200, y: 300, width: 300, height: 120))
         try await until("the result shows", 60) { !Preferences.board.types!.isEmpty }
         var seen = Set<String>()
-        for view in NSApp.windows.compactMap(\.contentView).flatMap(\.tree) {
+        for view in NSApp.windows.filter(\.isVisible).compactMap(\.contentView).flatMap(\.tree) {
             let name = NSStringFromClass(type(of: view))
             guard name.contains("Requeue"), !(view is CardView), seen.insert(name).inserted else { continue }
             #expect((type(of: view) as NSView.Type).init(coder: NSKeyedArchiver(requiringSecureCoding: false)) == nil)

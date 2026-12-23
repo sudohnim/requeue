@@ -37,23 +37,41 @@ enum System {
 
     static var fetch: (URLRequest) async throws -> (Data, URLResponse) = { try await URLSession.shared.data(for: $0) }
 
+    /// The lines of a stream that stays open.
+    static var events: (URLRequest) async throws -> AsyncThrowingStream<String, Error> = { request in
+        let (bytes, response) = try await URLSession.shared.bytes(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard status == 200 else { throw Relay.Failure(status: status) }
+        return AsyncThrowingStream { lines in
+            let task = Task {
+                do {
+                    for try await line in bytes.lines { lines.yield(line) }
+                    lines.finish()
+                } catch { lines.finish(throwing: error) }
+            }
+            lines.onTermination = { _ in task.cancel() }
+        }
+    }
+
     private static let sessionKey: [CFString: Any] = [
         kSecClass: kSecClassGenericPassword, kSecAttrService: "com.sudohnim.requeue", kSecAttrAccount: "session",
     ]
-    /// Keeps the session of the account in the Keychain. Nil removes it.
+    /// Keeps the account in the Keychain, or in a file of a test home. Nil removes it.
     static var saveSession: (String?) throws -> Void = { token in
-        guard live else { return }
+        guard live else { return try (token ?? "").write(to: testSession, atomically: true, encoding: .utf8) }
         SecItemDelete(sessionKey as CFDictionary)
         guard let token else { return }
         let status = SecItemAdd(sessionKey.merging([kSecValueData: Data(token.utf8)]) { $1 } as CFDictionary, nil)
         guard status == errSecSuccess else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
     }
     static var session: () -> String? = {
-        guard live else { return nil }
+        guard live else { return try? String(contentsOf: testSession, encoding: .utf8) }
         var out: CFTypeRef?
         SecItemCopyMatching(sessionKey.merging([kSecReturnData: true]) { $1 } as CFDictionary, &out)
         return (out as? Data).map { String(decoding: $0, as: UTF8.self) }
     }
+
+    private static var testSession: URL { Preferences.folder.appending(path: "session") }
 
     static var open: (URL) -> Void = { NSWorkspace.shared.open($0) }
     static var quit: () -> Void = { NSApp.terminate(nil) }

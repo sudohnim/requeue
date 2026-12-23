@@ -6,6 +6,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var watcher: Watcher!
     private var main: MainPanel!
     private var guide: Guide!
+    private var sync: Sync!
     private var capture: Capture!
     private var status: NSStatusItem!
     private var cleaner: Timer?
@@ -24,19 +25,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         watcher.failed = { System.report("a copy was not stored", $0) }
         capture = Capture(store: store)
         let recorder: (Bool) -> Void = { [weak self] on in on ? self?.keys.clear() : self?.setKeys() }
-        guide = Guide(store: store, showPanel: { [weak self] in self?.main.open() }, recorder: recorder)
+        sync = Sync(store: store)
+        guide = Guide(store: store, showPanel: { [weak self] in self?.main.open($0) }, recorder: recorder)
         main = MainPanel(store: store) { [unowned self] page in
-            let signIn: () -> Void = { [weak self] in self?.main.show(.login) }
             switch page {
             case .settings:
                 return SettingsView(
-                    store: store, saves: !watcher.paused,
+                    store: store, sync: sync, saves: !watcher.paused,
                     setSaves: { [weak self] on in
                         self?.watcher.paused = !on
                         self?.status.button?.appearsDisabled = !on
-                    }, recorder: recorder, signIn: signIn,
+                    }, recorder: recorder, openSync: { [weak self] in self?.main.show(.sync) },
                     tutorial: { [weak self] in self?.main.close { self?.guide.open() } })
-            case .login: return LoginView()
+            case .sync: return SyncView(store: store, sync: sync)
             }
         }
 
@@ -50,6 +51,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         apply()
         NotificationCenter.default.addObserver(self, selector: #selector(apply), name: Preferences.changed, object: nil)
         watcher.start()
+        sync.start()
         cleaner = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in self?.clean() }
         cleaner?.tolerance = 600
         if !Preferences.welcomed { guide.open(.init(rawValue: Preferences.guideStep) ?? .hello) }
@@ -59,10 +61,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The browser opens this link at the end of a sign-in.
     func application(_ application: NSApplication, open urls: [URL]) {
         Task { @MainActor in
-            for url in urls { await Account.finish(url) }
+            for url in urls {
+                if let identity = await Account.finish(url) { await sync.begin(identity) }
+            }
             if guide.isOpen { return guide.refresh() }
             main.open(.settings)
-            if Account.failed { main.show(.login) }
+            main.show(.sync)
         }
     }
 

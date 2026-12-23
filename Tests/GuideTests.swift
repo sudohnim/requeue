@@ -33,7 +33,7 @@ extension AppTests {
         Preferences.welcomed = false
         var shown = 0
         var recording: [Bool] = []
-        let guide = Guide(store: store, showPanel: { shown += 1 }, recorder: { recording.append($0) })
+        let guide = Guide(store: store, showPanel: { _ in shown += 1 }, recorder: { recording.append($0) })
         guide.open()
         let g = GuideDriver()
         let room = NSScreen.main!.visibleFrame
@@ -76,7 +76,7 @@ extension AppTests {
     @Test func theGuideOffersMissingPermissions() async throws {
         System.canPaste = { false }
         System.canCapture = { false }
-        let guide = Guide(store: store, showPanel: {}, recorder: { _ in })
+        let guide = Guide(store: store, showPanel: { _ in }, recorder: { _ in })
         guide.open(.paste)
         let g = GuideDriver()
         g.press("Allow Pasting…")
@@ -94,7 +94,7 @@ extension AppTests {
     @Test(.enabled(if: CGPreflightScreenCaptureAccess(), "This needs the Screen Recording permission"))
     func aRealCaptureReadsThePictureInTheGuide() async throws {
         System.picture = nil
-        let guide = Guide(store: store, showPanel: {}, recorder: { _ in })
+        let guide = Guide(store: store, showPanel: { _ in }, recorder: { _ in })
         guide.open(.screen)
         let g = GuideDriver()
         let screen = g.window!.screen!, frame = g.window!.frame
@@ -109,7 +109,7 @@ extension AppTests {
     @Test func theGuideReportsALoginItemProblem() {
         struct Refused: Error {}
         System.setOpensAtLogin = { _ in throw Refused() }
-        let guide = Guide(store: store, showPanel: {}, recorder: { _ in })
+        let guide = Guide(store: store, showPanel: { _ in }, recorder: { _ in })
         guide.open(.end)
         GuideDriver().press("Open at login")
         #expect(asked == ["report: the login item did not change"])
@@ -125,7 +125,7 @@ extension AppTests {
     }
 
     @Test func providerButtonsDrawAndOpenTheBrowser() throws {
-        let s = open(.login)
+        let s = open(.sync)
         for (title, name) in [("Continue with Apple", "apple"), ("Continue with Google", "google")] {
             let button = s.control(title)
             let calm = button.pixels().color(20, 8)
@@ -142,21 +142,23 @@ extension AppTests {
     @Test func aSignInSendsTheSecretAndKeepsTheSession() async throws {
         Account.signIn(with: .google)
         let challenge = URLComponents(string: asked[0])!.queryItems![0].value!
-        await Account.finish(URL(string: "requeue://login?code=abc")!)
-        #expect(session == "secret" && Preferences.account == "ana@example.com" && !Account.failed)
+        let identity = await Account.finish(URL(string: "requeue://login?code=abc")!)
+        #expect(identity == Identity(token: "secret", device: "one", email: "ana@example.com") && !Account.failed)
         let body = try JSONDecoder().decode([String: String].self, from: requests[0].httpBody!)
         let hash = Data(SHA256.hash(data: Data(body["verifier"]!.utf8))).base64EncodedString()
         #expect(hash.filter { $0 != "=" } == challenge.replacing("-", with: "+").replacing("_", with: "/"))
         #expect(body["code"] == "abc" && requests[0].url!.path == "/sessions")
-        await Account.finish(URL(string: "requeue://login?code=again")!)
+        #expect(await Account.finish(URL(string: "requeue://login?code=again")!) == nil)
         #expect(requests.count == 1, "a link works only after a sign-in starts here")
         let s = open(.settings)
-        #expect(s.texts.contains("ana@example.com"))
+        await s.sync.begin(identity!)
+        #expect(session!.contains("secret") && Preferences.account == "ana@example.com")
+        s.main.open(.settings)
+        s.control("Open sync").performClick(nil)
         s.control("Sign Out").performClick(nil)
-        #expect(session == nil && Preferences.account == nil)
+        try await until("this Mac forgets the account") { session == nil && Preferences.account == nil }
         try await until("the relay ends the session") { requests.count == 2 }
         #expect(requests[1].value(forHTTPHeaderField: "Authorization") == "Bearer secret")
-        s.control("Sign In…").performClick(nil)
         #expect(s.texts.contains("Use Requeue on all your Macs"))
     }
 
@@ -164,23 +166,24 @@ extension AppTests {
         for (link, code) in [("requeue://login", 200), ("requeue://login?code=old", 400)] {
             reply.0 = code
             Account.signIn(with: .apple)
-            await Account.finish(URL(string: link)!)
+            #expect(await Account.finish(URL(string: link)!) == nil)
             #expect(Account.failed && session == nil && Preferences.account == nil)
             #expect(asked.last == "report: the sign-in failed")
         }
-        #expect(open(.login).texts.contains("The sign-in did not finish. Try again."))
+        #expect(open(.sync).texts.contains("The sign-in did not finish. Try again."))
     }
 
     @Test func aSignOutWorksWithoutTheRelay() async throws {
         struct Refused: Error {}
-        Preferences.account = "ana@example.com"
-        Account.signOut()
-        #expect(Preferences.account == nil && requests.isEmpty)
-        session = "secret"
+        let sync = Sync(store: store)
+        await sync.begin(Identity(token: "secret", device: "one", email: "ana@example.com"))
         reply.0 = 500
         System.saveSession = { _ in throw Refused() }
-        Account.signOut()
-        try await until("both problems are reported") { asked.count == 2 }
-        #expect(asked == ["report: the session was not deleted", "report: the relay did not end the session"])
+        await sync.signOut()
+        #expect(Preferences.account == nil && sync.look.stage == .signedOut)
+        #expect(asked == ["report: the account was not removed", "report: the relay did not end the session"])
+        session = "an old session"
+        sync.start()
+        #expect(sync.look.stage == .signedOut)
     }
 }
