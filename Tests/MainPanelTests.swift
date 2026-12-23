@@ -8,19 +8,20 @@ extension AppTests {
     /// The main panel, plus short names for what a person does with it.
     @MainActor final class PanelDriver {
         let main: MainPanel
-        var captures = 0
         var guides = 0
         var saves = true
         var recording: [Bool] = []
 
         init(_ store: Store) {
             weak var me: PanelDriver?
-            main = MainPanel(store: store) { me?.captures += 1 } guide: { me?.guides += 1 } pages: { page in
+            main = MainPanel(store: store) { page in
                 let recorder: (Bool) -> Void = { me?.recording.append($0) }
                 let signIn: () -> Void = { me?.main.show(.login) }
                 return switch page {
                 case .settings:
-                    SettingsView(store: store, saves: true, setSaves: { me?.saves = $0 }, recorder: recorder, signIn: signIn)
+                    SettingsView(
+                        store: store, saves: true, setSaves: { me?.saves = $0 }, recorder: recorder, signIn: signIn,
+                        tutorial: { me?.guides += 1 })
                 case .login: LoginView()
                 }
             }
@@ -34,7 +35,7 @@ extension AppTests {
         var search: NSTextField { root.all(NSTextField.self).first { $0.accessibilityLabel() == "Search clipboard" }! }
         var naming: NSTextField? { root.all(NSTextField.self).first { $0.placeholderString == "Group name" } }
         var buttons: [PillButton] { root.all(PillButton.self).filter { !$0.isHiddenOrHasHiddenAncestor } }
-        var tabs: [String] { buttons.map(\.label).filter { !["Add to group", "Copy from screen", "New group", "Settings"].contains($0) } }
+        var tabs: [String] { buttons.map(\.label).filter { !["New group", "Settings"].contains($0) } }
         var grid: NSCollectionView { root.all(NSCollectionView.self)[0] }
         var cards: [CardView] {
             root.layoutSubtreeIfNeeded()
@@ -201,18 +202,18 @@ extension AppTests {
         #expect(try store.groups().isEmpty)
     }
 
-    @Test func folderButtonAddsAndRemoves() async throws {
+    @Test func commandGAddsAndRemoves() async throws {
         try store.addGroup("Bills")
         let s = try openPanel("one")
         choice = "Add to Bills"
-        s.press("Add to group")
+        s.command("g")
         #expect(menus == [["Add to Bills", "Add to New Group…"]])
         try await until("the card shows its group") { s.cards.first?.group?.name == "Bills" }
         choice = "Remove from Bills"
-        s.press("Add to group")
+        s.command("g")
         try await until("the card has no group") { s.cards.first.map { $0.group == nil } == true }
         choice = "Add to New Group…"
-        s.press("Add to group")
+        s.command("g")
         #expect(s.naming != nil)
     }
 
@@ -305,10 +306,12 @@ extension AppTests {
         try await until("the next page loads") { s.grid.numberOfItems(inSection: 0) == 130 }
     }
 
-    @Test func scanButtonClosesThePanelAndStartsACapture() throws {
+    @Test func cardsKeepTheirPlaceWithAMouse() throws {
         let s = try openPanel("one")
-        s.press("Copy from screen")
-        #expect(s.panel == nil && s.captures == 1)
+        let place = s.cards[0].convert(s.cards[0].bounds, to: nil)
+        s.grid.enclosingScrollView!.scrollerStyle = .legacy
+        #expect(s.cards[0].convert(s.cards[0].bounds, to: nil) == place)
+        #expect(place.minY == 16 && s.root.bounds.maxY - place.maxY == 58)
     }
 
     @Test func panelSurvivesABrokenStore() throws {

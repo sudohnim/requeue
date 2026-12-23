@@ -25,11 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         capture = Capture(store: store)
         let recorder: (Bool) -> Void = { [weak self] on in on ? self?.keys.clear() : self?.setKeys() }
         guide = Guide(store: store, showPanel: { [weak self] in self?.main.open() }, recorder: recorder)
-        main = MainPanel(store: store) { [weak self] in
-            self?.capture.begin()
-        } guide: { [weak self] in
-            self?.guide.open()
-        } pages: { [unowned self] page in
+        main = MainPanel(store: store) { [unowned self] page in
             let signIn: () -> Void = { [weak self] in self?.main.show(.login) }
             switch page {
             case .settings:
@@ -38,7 +34,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     setSaves: { [weak self] on in
                         self?.watcher.paused = !on
                         self?.status.button?.appearsDisabled = !on
-                    }, recorder: recorder, signIn: signIn)
+                    }, recorder: recorder, signIn: signIn,
+                    tutorial: { [weak self] in self?.main.close { self?.guide.open() } })
             case .login: return LoginView()
             }
         }

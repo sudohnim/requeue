@@ -16,7 +16,7 @@ Use these words in code, in the interface and in commit messages.
 - **Bar**: the row of icons below a capture.
 - **Watcher**: the part that sees a new copy and stores it.
 
-- **Guide**: the window that shows a new person each part of the app. The settings open it again.
+- **Guide**: the window that shows a new person each part of the app. The settings open it again, as "Tutorial".
 - **Taco**: the octopus. Taco speaks only in the guide.
 - **Relay**: the server in `relay/`. It signs people in and passes sealed items between their Macs.
 - **Approved Mac**: a Mac that holds the key of the account, sealed for it by another Mac or opened with the recovery phrase.

@@ -30,7 +30,7 @@ bin/launch
 
 This builds `build/Requeue.app` and starts it.
 Taco the octopus says hello and shows you each part.
-To see the guide again, open the settings and click Welcome Guide.
+To see the guide again, open the tutorial in the settings.
 After that, Taco lives in the menu bar.
 
 macOS asks for two permissions when you first need them:

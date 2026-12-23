@@ -17,7 +17,7 @@ extension AppTests {
         let s = try openPanel("two")
         s.type("tw")
         #expect(s.command(","))
-        #expect(s.texts.contains("Settings") && s.buttons.map(\.label) == ["Clipboard", "Welcome Guide", "Quit", "Settings"])
+        #expect(s.texts.contains("Settings") && s.buttons.map(\.label) == ["Clipboard", "Settings"])
         #expect(!s.command("g") && menus.isEmpty)
         try store.add(.text("three", app: ""))
         #expect(s.panel!.performKeyEquivalent(with: key("\u{1b}", kVK_Escape)))
@@ -115,13 +115,13 @@ extension AppTests {
         System.canPaste = { false }
         System.canCapture = { false }
         let s = try openSettings()
-        s.control("Allow Pasting…").performClick(nil)
-        System.canPaste = { true }
-        s.main.open(.settings)
-        s.control("Allow Screen Reading…").performClick(nil)
+        #expect(!s.texts.contains("Allowed"))
+        s.control("Allow pasting").performClick(nil)
+        s.control("Allow screen reading").performClick(nil)
         #expect(asked.prefix(2) == ["paste", "capture"])
+        System.canPaste = { true }
         System.canCapture = { true }
         s.main.open(.settings)
-        #expect(s.texts.contains("Allowed"))
+        #expect(s.texts.filter { $0 == "Allowed" }.count == 2)
     }
 }

@@ -59,10 +59,6 @@ extension AppTests {
         press(2)
         #expect(panel == nil && overlay != nil)
         overlay?.contentView?.cancelOperation(nil)
-        press(1)
-        control("Copy from screen").performClick(nil)
-        #expect(overlay != nil)
-        overlay?.contentView?.cancelOperation(nil)
         withExtendedLifetime(app) {}
     }
 
@@ -114,7 +110,7 @@ extension AppTests {
     @Test func theSettingsOpenTheGuideAndTheGuideOpensThePanel() async throws {
         let app = launch(["REQUEUE_OPEN": "settings"])
         control("Change shortcut: Open Requeue").performClick(nil)
-        panel!.contentView!.all(PillButton.self).first { $0.label == "Welcome Guide" }!.performClick(nil)
+        control("Open tutorial").performClick(nil)
         let guide = GuideDriver()
         #expect(panel == nil && guide.texts.contains("Hi, I'm Taco."))
         guide.press("Show Me")

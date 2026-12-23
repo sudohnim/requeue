@@ -9,6 +9,16 @@ private final class KeyPanel: NSPanel {
     }
 }
 
+/// With a mouse, macOS uses scroll bars that take space, also when they are hidden.
+private final class Shelf: NSScrollView {
+    init() { super.init(frame: .zero) }
+    required init?(coder: NSCoder) { nil }
+    override var scrollerStyle: NSScroller.Style {
+        get { .overlay }
+        set { super.scrollerStyle = .overlay }
+    }
+}
+
 /// The pages that the main panel shows in place of the history.
 enum Page: String {
     case settings = "Settings"
@@ -22,14 +32,13 @@ enum Page: String {
 
 /// The main panel: the clipboard history and its pages. It slides up from the bottom edge and never activates the app.
 final class MainPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollectionViewDataSource, NSCollectionViewDelegate {
-    private static let header: CGFloat = 48
+    private static let header: CGFloat = 58
+    private static let middle: CGFloat = 32
     private static let bottom: CGFloat = 16
     private static let inset: CGFloat = 12
     private static let page = 100
 
     private let store: Store
-    private let capture: () -> Void
-    private let guide: () -> Void
     private let make: (Page) -> NSView
     private let panel: KeyPanel
     private let perch: NSPanel
@@ -38,22 +47,17 @@ final class MainPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollec
     private let find = NSStackView()
     private let search = NSTextField()
     private var back: PillButton!
-    private var help: PillButton!
-    private var quit: PillButton!
     private let heading = NSTextField(labelWithString: "")
     private var trail: [Page] = []
     private var content: NSView?
     private var screen = NSRect.zero
     private var gear: PillButton!
-    private var scan: PillButton!
     private let tabs = NSStackView()
-    private let tools = NSStackView()
-    private let scroll = NSScrollView()
+    private let scroll = Shelf()
     private let cards = NSCollectionView()
     private let empty = NSStackView()
     private let emptyTitle = NSTextField(labelWithString: "")
     private let emptyHint = NSTextField(labelWithString: "")
-    private var folder: PillButton!
     private let tip = Tip()
 
     private var items: [Item] = []
@@ -65,13 +69,11 @@ final class MainPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollec
     private var naming: NSTextField?
     private let thumbnails = NSCache<NSString, NSImage>()
 
-    init(store: Store, capture: @escaping () -> Void, guide: @escaping () -> Void, pages: @escaping (Page) -> NSView) {
+    init(store: Store, pages: @escaping (Page) -> NSView) {
         self.store = store
-        self.capture = capture
-        self.guide = guide
         make = pages
         panel = KeyPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 1200, height: 272),
+            contentRect: NSRect(x: 0, y: 0, width: 1200, height: 282),
             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         perch = NSPanel(
             contentRect: NSRect(origin: .zero, size: Peek.size), styleMask: [.borderless, .nonactivatingPanel],
@@ -141,30 +143,17 @@ final class MainPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollec
         }
         heading.font = .systemFont(ofSize: 13, weight: .semibold)
 
-        tabs.spacing = 4
-        tools.spacing = 2
-        folder = PillButton("Add to group", image: Theme.symbol("folder", 15), icon: NSSize(width: 34, height: 34)) {
-            [weak self] _ in self?.chooseGroup()
-        }
-        folder.toolTip = "Add to group (⌘G)"
-        scan = PillButton(
-            "Copy from screen", image: Theme.symbol("text.viewfinder", 16), icon: NSSize(width: 34, height: 34)
-        ) { [weak self] _ in
-            self?.close { self?.capture() }
-        }
+        tabs.spacing = 8
         gear = PillButton("Settings", image: Theme.symbol("gearshape", 15), icon: NSSize(width: 34, height: 34)) {
             [weak self] _ in self?.trail.last == .settings ? self?.goBack() : self?.show(.settings)
         }
         gear.toolTip = "Settings (⌘,)"
-        quit = PillButton("Quit") { _ in System.quit() }
-        help = PillButton("Welcome Guide") { [weak self] _ in self?.close { self?.guide() } }
-        tools.setViews([folder, scan, help, quit, gear], in: .trailing)
 
         let layout = NSCollectionViewFlowLayout()
         layout.scrollDirection = .horizontal
         layout.itemSize = NSSize(width: CardView.size.width, height: CardView.size.height)
-        layout.minimumLineSpacing = 8
-        layout.sectionInset = NSEdgeInsets(top: 4, left: 19, bottom: Self.bottom, right: 19)
+        layout.minimumLineSpacing = 12
+        layout.sectionInset = NSEdgeInsets(top: 4, left: 22, bottom: Self.bottom, right: 22)
         cards.collectionViewLayout = layout
         cards.dataSource = self
         cards.delegate = self
@@ -186,7 +175,7 @@ final class MainPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollec
         empty.setViews([mascot, emptyTitle, emptyHint], in: .center)
         empty.setCustomSpacing(14, after: mascot)
 
-        for view in [find, back!, heading, tabs, tools, scroll, empty] {
+        for view in [find, back!, heading, tabs, gear!, scroll, empty] {
             view.translatesAutoresizingMaskIntoConstraints = false
             glass.addSubview(view)
         }
@@ -194,18 +183,18 @@ final class MainPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollec
         fill.priority = .defaultHigh
         NSLayoutConstraint.activate([
             find.leadingAnchor.constraint(equalTo: glass.leadingAnchor, constant: 24),
-            find.centerYAnchor.constraint(equalTo: glass.topAnchor, constant: 28),
+            find.centerYAnchor.constraint(equalTo: glass.topAnchor, constant: Self.middle),
             find.widthAnchor.constraint(equalToConstant: 240),
             back.leadingAnchor.constraint(equalTo: glass.leadingAnchor, constant: 16),
             back.centerYAnchor.constraint(equalTo: find.centerYAnchor),
             heading.centerXAnchor.constraint(equalTo: glass.centerXAnchor),
             heading.centerYAnchor.constraint(equalTo: find.centerYAnchor),
             fill,
-            tabs.centerYAnchor.constraint(equalTo: glass.topAnchor, constant: 28),
+            tabs.centerYAnchor.constraint(equalTo: find.centerYAnchor),
             tabs.leadingAnchor.constraint(greaterThanOrEqualTo: find.trailingAnchor, constant: 16),
-            tabs.trailingAnchor.constraint(lessThanOrEqualTo: tools.leadingAnchor, constant: -16),
-            tools.trailingAnchor.constraint(equalTo: glass.trailingAnchor, constant: -16),
-            tools.centerYAnchor.constraint(equalTo: glass.topAnchor, constant: 28),
+            tabs.trailingAnchor.constraint(lessThanOrEqualTo: gear.leadingAnchor, constant: -16),
+            gear.trailingAnchor.constraint(equalTo: glass.trailingAnchor, constant: -15),
+            gear.centerYAnchor.constraint(equalTo: find.centerYAnchor),
             scroll.topAnchor.constraint(equalTo: glass.topAnchor, constant: Self.header - 4),
             scroll.leadingAnchor.constraint(equalTo: glass.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: glass.trailingAnchor),
@@ -313,11 +302,10 @@ final class MainPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollec
         content?.removeFromSuperview()
         content = trail.last.map(make)
         let page = trail.last, on = page != nil
-        for view in [find, tabs, scroll, scan, folder] as [NSView] { view.isHidden = on }
+        for view in [find, tabs, scroll] as [NSView] { view.isHidden = on }
         heading.isHidden = !on
         back.isHidden = !on
         gear.isHidden = on && page != .settings
-        for button in [help!, quit!] { button.isHidden = page != .settings }
         gear.selected = on
         heading.stringValue = page?.rawValue ?? ""
         back.label = trail.dropLast().last.map(\.rawValue) ?? "Clipboard"
@@ -371,7 +359,6 @@ final class MainPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollec
         // The flow layout turns the scroll bar on again.
         scroll.horizontalScroller?.alphaValue = 0
         empty.isHidden = !items.isEmpty
-        folder.isHidden = items.isEmpty
         if items.isEmpty {
             let searching = !search.stringValue.isEmpty
             emptyTitle.stringValue = searching ? "No matches" : filter == .all ? "Nothing copied yet" : "Nothing here yet"
@@ -379,7 +366,6 @@ final class MainPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollec
                 searching ? "Try fewer words." : filter == .all ? "Copy something, and it shows here."
                 : "Press ⌘G on a card to add it to a group."
         }
-        updateFolder()
     }
 
     private func reloadTabs() {
@@ -512,15 +498,8 @@ final class MainPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollec
         let old = index
         index = n
         for i in [old, n] { (cards.item(at: i) as? CardItem)?.card.selected = i == n }
-        updateFolder()
         guard reveal, let frame = cards.layoutAttributesForItem(at: IndexPath(item: n, section: 0))?.frame else { return }
-        cards.scrollToVisible(frame.insetBy(dx: -19, dy: 0))
-    }
-
-    private func updateFolder() {
-        let group = groups.first { $0.id == current?.group }
-        folder.image = Theme.symbol(group == nil ? "folder" : "folder.fill", 15)
-        folder.tint = group.map { NSColor(hex: $0.color) } ?? Theme.ink
+        cards.scrollToVisible(frame.insetBy(dx: -22, dy: 0))
     }
 
     /// With no group yet, this asks for the first one and puts the card in it.
@@ -529,7 +508,8 @@ final class MainPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollec
         if groups.isEmpty { return name(nil, adding: item) }
         let menu = NSMenu()
         groupItems(for: item).forEach(menu.addItem)
-        menu.popUp(over: folder, y: folder.bounds.height + 6)
+        select(index)
+        menu.popUp(over: cards.item(at: index)?.view ?? cards, y: 40)
     }
 
     private func groupItems(for item: Item) -> [NSMenuItem] {

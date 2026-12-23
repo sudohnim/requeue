@@ -139,7 +139,10 @@ final class SettingsView: NSStackView {
     private let delete = NSStackView()
     private var question: NSTextField?
 
-    init(store: Store, saves: Bool, setSaves: @escaping (Bool) -> Void, recorder: @escaping (Bool) -> Void, signIn: @escaping () -> Void) {
+    init(
+        store: Store, saves: Bool, setSaves: @escaping (Bool) -> Void, recorder: @escaping (Bool) -> Void,
+        signIn: @escaping () -> Void, tutorial: @escaping () -> Void
+    ) {
         self.store = store
         super.init(frame: .zero)
         spacing = 12
@@ -168,11 +171,19 @@ final class SettingsView: NSStackView {
         askToDelete(false)
 
         let columns = [
-            RowGroup([("Open Requeue", open), ("Copy from screen", capture), ("Open at login", login)]),
-            RowGroup([("Delete items after", keep), ("Ignored apps", ignored), ("Delete all items", delete)]),
             RowGroup([
-                ("Save new copies", Switch("Save new copies", on: saves, act: setSaves)), ("Permissions", access()),
+                ("Open Requeue", open), ("Copy from screen", capture),
+                ("Save new copies", Switch("Save new copies", on: saves, act: setSaves)), ("Open at login", login),
+            ]),
+            RowGroup([
+                ("Delete items after", keep), ("Ignored apps", ignored), ("Delete all items", delete),
                 ("Sync", account(signIn)),
+            ]),
+            RowGroup([
+                ("Pasting", access(System.canPaste(), "Allow pasting", Paster.ask)),
+                ("Screen reading", access(System.canCapture(), "Allow screen reading", Capture.askForAccess)),
+                ("Tutorial", button("Open", "Open tutorial", tutorial)),
+                ("Quit Requeue", BlockButton("Quit") { _ in System.quit() }),
             ]),
         ]
         question = columns[1].titles[2]
@@ -202,9 +213,14 @@ final class SettingsView: NSStackView {
         return row
     }
 
-    private func access() -> NSView {
-        if !System.canPaste() { return BlockButton("Allow Pasting…") { _ in Paster.ask() } }
-        if !System.canCapture() { return BlockButton("Allow Screen Reading…") { _ in Capture.askForAccess() } }
+    private func button(_ title: String, _ label: String, _ act: @escaping () -> Void) -> NSView {
+        let button = BlockButton(title) { _ in act() }
+        button.setAccessibilityLabel(label)
+        return button
+    }
+
+    private func access(_ allowed: Bool, _ label: String, _ ask: @escaping () -> Void) -> NSView {
+        guard allowed else { return button("Allow…", label, ask) }
         let done = NSTextField(labelWithString: "Allowed")
         done.textColor = Theme.mute
         return done

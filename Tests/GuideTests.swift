@@ -120,8 +120,8 @@ extension AppTests {
         s.control("Sign In…").performClick(nil)
         #expect(s.texts.contains("Use Requeue on all your Macs") && s.buttons.map(\.label) == ["Settings"])
         s.press("Settings")
-        s.press("Welcome Guide")
-        #expect(s.guides == 1 && s.panel == nil)
+        s.control("Open tutorial").performClick(nil)
+        #expect(s.guides == 1)
     }
 
     @Test func providerButtonsDrawAndOpenTheBrowser() throws {
