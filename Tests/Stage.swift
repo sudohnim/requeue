@@ -60,7 +60,7 @@ import Testing
         System.typePaste = { [unowned self] in asked.append("type") }
         System.askForCapture = { [unowned self] in asked.append("capture"); return false }
         System.hasApple = { true }
-        System.appleToken = { [unowned self] in "token for \($0.count) \(asked.count)" }
+        System.appleToken = { [unowned self] in AppleToken(token: "token for \($0.count) \(asked.count)", code: "once") }
         Analytics.isOn = { false }
         Account.arrived = { _ in }
         System.opensAtLogin = { false }

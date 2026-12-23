@@ -144,12 +144,12 @@ extension AppTests {
         var results: [Identity?] = []
         Account.arrived = { results.append($0) }
         var hash = ""
-        System.appleToken = { hash = $0; return "signed" }
+        System.appleToken = { hash = $0; return AppleToken(token: "signed", code: "once") }
         open(.sync).control("Continue with Apple").performClick(nil)
         try await until("the relay answers") { results.count == 1 }
         #expect(results[0]?.email == "ana@example.com" && requests[0].url!.path == "/sessions/apple")
         let body = try JSONDecoder().decode([String: String].self, from: requests[0].httpBody!)
-        #expect(body["token"] == "signed")
+        #expect(body["token"] == "signed" && body["code"] == "once")
         #expect(hash == SHA256.hash(data: Data(body["nonce"]!.utf8)).map { String(format: "%02x", $0) }.joined())
 
         System.appleToken = { _ in throw ASAuthorizationError(.canceled) }

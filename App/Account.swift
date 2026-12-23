@@ -28,8 +28,8 @@ enum Account {
         let hash = SHA256.hash(data: Data(nonce.utf8)).map { String(format: "%02x", $0) }.joined()
         failed = false
         do {
-            let token = try await System.appleToken(hash)
-            arrived(try await start("sessions/apple", ["token": token, "nonce": nonce], "apple"))
+            let apple = try await System.appleToken(hash)
+            arrived(try await start("sessions/apple", ["token": apple.token, "code": apple.code, "nonce": nonce], "apple"))
         } catch {
             failed = true
             if (error as? ASAuthorizationError)?.code != .canceled { System.report("the sign-in failed", error) }

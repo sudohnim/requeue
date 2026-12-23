@@ -78,7 +78,7 @@ enum System {
             SecTaskCopyValueForEntitlement($0, "com.apple.developer.applesignin" as CFString, nil)
         } != nil
     }
-    static var appleToken: @MainActor (String) async throws -> String = { try await AppleSignIn().token(nonce: $0) }
+    static var appleToken: @MainActor (String) async throws -> AppleToken = { try await AppleSignIn().token(nonce: $0) }
 
     static var open: (URL) -> Void = { NSWorkspace.shared.open($0) }
     static var quit: () -> Void = { NSApp.terminate(nil) }
@@ -94,15 +94,18 @@ enum System {
     }
 }
 
+/// The relay needs the code to revoke the sign-in when the account goes.
+struct AppleToken { let token, code: String }
+
 @MainActor private final class AppleSignIn: NSObject, ASAuthorizationControllerDelegate,
     ASAuthorizationControllerPresentationContextProviding
 {
     private struct NoToken: Error {}
-    private var done: CheckedContinuation<String, Error>?
+    private var done: CheckedContinuation<AppleToken, Error>?
     /// The main panel closes when the dialog takes the keyboard, so the dialog needs its own window.
     private let anchor = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1, height: 1), styleMask: .borderless, backing: .buffered, defer: false)
 
-    func token(nonce: String) async throws -> String {
+    func token(nonce: String) async throws -> AppleToken {
         let request = ASAuthorizationAppleIDProvider().createRequest()
         request.requestedScopes = [.email]
         request.nonce = nonce
@@ -123,8 +126,12 @@ enum System {
     func presentationAnchor(for controller: ASAuthorizationController) -> ASPresentationAnchor { anchor }
 
     func authorizationController(controller: ASAuthorizationController, didCompleteWithAuthorization result: ASAuthorization) {
-        let token = (result.credential as? ASAuthorizationAppleIDCredential)?.identityToken
-        done?.resume(with: token.map { .success(String(decoding: $0, as: UTF8.self)) } ?? .failure(NoToken()))
+        let person = result.credential as? ASAuthorizationAppleIDCredential
+        guard let token = person?.identityToken, let code = person?.authorizationCode else {
+            done?.resume(throwing: NoToken())
+            return
+        }
+        done?.resume(returning: AppleToken(token: String(decoding: token, as: UTF8.self), code: String(decoding: code, as: UTF8.self)))
     }
 
     func authorizationController(controller: ASAuthorizationController, didCompleteWithError error: Error) {
