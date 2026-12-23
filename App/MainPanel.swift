@@ -9,6 +9,17 @@ private final class KeyPanel: NSPanel {
     }
 }
 
+/// Takes the keys while the search is closed.
+private final class Keys: NSView {
+    var act: ((Selector) -> Bool)?
+    init() { super.init(frame: .zero) }
+    required init?(coder: NSCoder) { nil }
+    override var acceptsFirstResponder: Bool { true }
+    override func keyDown(with event: NSEvent) { interpretKeyEvents([event]) }
+    override func doCommand(by command: Selector) { _ = act?(command) }
+    override func insertText(_ text: Any) {}
+}
+
 /// With a mouse, macOS uses scroll bars that take space, also when they are hidden.
 final class Shelf: NSScrollView {
     init() { super.init(frame: .zero) }
@@ -37,6 +48,7 @@ final class MainPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollec
     private static let bottom: CGFloat = 16
     private static let inset: CGFloat = 12
     private static let page = 100
+    private static let field: CGFloat = 260
 
     private let store: Store
     private let make: (Page) -> NSView
@@ -44,8 +56,11 @@ final class MainPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollec
     private let perch: NSPanel
     private let mascot = Peek()
     private let glass = NSVisualEffectView()
-    private let find = NSStackView()
+    private let bar = NSStackView()
+    private let find = NSBox()
+    private var findWidth: NSLayoutConstraint!
     private let search = NSTextField()
+    private let keys = Keys()
     private var back: PillButton!
     private let heading = NSTextField(labelWithString: "")
     private var trail: [Page] = []
@@ -66,6 +81,7 @@ final class MainPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollec
     private var index = 0
     private var complete = false
     private var closing = false
+    private var searching = false
     private var naming: NSTextField?
     private let thumbnails = NSCache<NSString, NSImage>()
 
@@ -125,18 +141,35 @@ final class MainPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollec
         tint.autoresizingMask = [.width, .height]
         glass.addSubview(tint)
 
-        let glassIcon = NSImageView(image: Theme.symbol("magnifyingglass", 15))
-        glassIcon.contentTintColor = Theme.mute
         search.isBordered = false
         search.drawsBackground = false
         search.focusRingType = .none
-        search.font = .systemFont(ofSize: 15)
+        search.font = .systemFont(ofSize: 13)
         search.placeholderString = "Search"
         search.delegate = self
         search.cell?.isScrollable = true
         search.setAccessibilityLabel("Search clipboard")
-        find.setViews([glassIcon, search], in: .leading)
-        find.spacing = 9
+        let lens = PillButton(
+            "Search", image: Theme.symbol("magnifyingglass", 14), icon: NSSize(width: 32, height: 32), radius: 16
+        ) { [weak self] _ in self?.lensPressed() }
+        lens.toolTip = "Search (⌘F)"
+        lens.tint = Theme.mute
+        find.boxType = .custom
+        find.borderWidth = 0
+        find.cornerRadius = 16
+        find.contentViewMargins = .zero
+        find.clipsToBounds = true
+        search.isHidden = true
+        keys.act = { [weak self] in self?.act($0) ?? false }
+        glass.addSubview(keys)
+        findWidth = find.widthAnchor.constraint(equalToConstant: 32)
+        for view in [lens, search] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            find.addSubview(view)
+            view.centerYAnchor.constraint(equalTo: find.centerYAnchor).isActive = true
+        }
+        bar.setViews([find, tabs], in: .center)
+        bar.spacing = 8
 
         back = PillButton("Clipboard", image: Theme.symbol("chevron.left", 12, .medium)) { [weak self] _ in
             self?.goBack()
@@ -152,8 +185,8 @@ final class MainPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollec
         let layout = NSCollectionViewFlowLayout()
         layout.scrollDirection = .horizontal
         layout.itemSize = NSSize(width: CardView.size.width, height: CardView.size.height)
-        layout.minimumLineSpacing = 12
-        layout.sectionInset = NSEdgeInsets(top: 4, left: 22, bottom: Self.bottom, right: 22)
+        layout.minimumLineSpacing = 8
+        layout.sectionInset = NSEdgeInsets(top: 2, left: 20, bottom: 14, right: 20)
         cards.collectionViewLayout = layout
         cards.dataSource = self
         cards.delegate = self
@@ -175,30 +208,32 @@ final class MainPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollec
         empty.setViews([mascot, emptyTitle, emptyHint], in: .center)
         empty.setCustomSpacing(14, after: mascot)
 
-        for view in [find, back!, heading, tabs, gear!, scroll, empty] {
+        for view in [bar, back!, heading, gear!, scroll, empty] {
             view.translatesAutoresizingMaskIntoConstraints = false
             glass.addSubview(view)
         }
-        let fill = tabs.centerXAnchor.constraint(equalTo: glass.centerXAnchor)
+        let fill = bar.centerXAnchor.constraint(equalTo: glass.centerXAnchor)
         fill.priority = .defaultHigh
         NSLayoutConstraint.activate([
-            find.leadingAnchor.constraint(equalTo: glass.leadingAnchor, constant: 24),
-            find.centerYAnchor.constraint(equalTo: glass.topAnchor, constant: Self.middle),
-            find.widthAnchor.constraint(equalToConstant: 240),
+            findWidth,
+            find.heightAnchor.constraint(equalToConstant: 32),
+            lens.leadingAnchor.constraint(equalTo: find.leadingAnchor),
+            search.leadingAnchor.constraint(equalTo: lens.trailingAnchor),
+            search.widthAnchor.constraint(equalToConstant: Self.field - 44),
             back.leadingAnchor.constraint(equalTo: glass.leadingAnchor, constant: 16),
-            back.centerYAnchor.constraint(equalTo: find.centerYAnchor),
+            back.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
             heading.centerXAnchor.constraint(equalTo: glass.centerXAnchor),
-            heading.centerYAnchor.constraint(equalTo: find.centerYAnchor),
+            heading.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
             fill,
-            tabs.centerYAnchor.constraint(equalTo: find.centerYAnchor),
-            tabs.leadingAnchor.constraint(greaterThanOrEqualTo: find.trailingAnchor, constant: 16),
-            tabs.trailingAnchor.constraint(lessThanOrEqualTo: gear.leadingAnchor, constant: -16),
+            bar.centerYAnchor.constraint(equalTo: glass.topAnchor, constant: Self.middle),
+            bar.leadingAnchor.constraint(greaterThanOrEqualTo: glass.leadingAnchor, constant: 24),
+            bar.trailingAnchor.constraint(lessThanOrEqualTo: gear.leadingAnchor, constant: -16),
             gear.trailingAnchor.constraint(equalTo: glass.trailingAnchor, constant: -15),
-            gear.centerYAnchor.constraint(equalTo: find.centerYAnchor),
+            gear.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
             scroll.topAnchor.constraint(equalTo: glass.topAnchor, constant: Self.header - 4),
             scroll.leadingAnchor.constraint(equalTo: glass.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: glass.trailingAnchor),
-            scroll.heightAnchor.constraint(equalToConstant: 4 + CardView.size.height + Self.bottom),
+            scroll.heightAnchor.constraint(equalToConstant: CardView.size.height + Self.bottom),
             empty.centerXAnchor.constraint(equalTo: glass.centerXAnchor),
             empty.centerYAnchor.constraint(equalTo: scroll.centerYAnchor, constant: -10),
         ])
@@ -217,6 +252,7 @@ final class MainPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollec
         closing = false
         self.screen = screen.frame
         search.stringValue = ""
+        setSearching(false, animated: false)
         filter = .all
         index = 0
         endPages()
@@ -230,7 +266,7 @@ final class MainPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollec
         glass.layoutSubtreeIfNeeded()
         scroll.contentView.scroll(to: .zero)
         panel.makeKeyAndOrderFront(nil)
-        if page == nil { focusSearch() }
+        if page == nil { focus() }
         panel.displayIfNeeded()
         NSAnimationContext.runAnimationGroup {
             $0.duration = 0.22
@@ -267,7 +303,7 @@ final class MainPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollec
     // MARK: Pages
 
     private var rest: NSRect {
-        let height = Self.header + (content?.fittingSize.height ?? CardView.size.height) + Self.bottom
+        let height = Self.header + (content?.fittingSize.height ?? CardView.size.height - 4) + Self.bottom
         return NSRect(
             x: screen.minX + Self.inset, y: screen.minY + Self.inset, width: screen.width - Self.inset * 2, height: height)
     }
@@ -288,7 +324,7 @@ final class MainPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollec
         arrange()
         guard trail.isEmpty else { return }
         reload()
-        focusSearch()
+        focus()
     }
 
     private func endPages() {
@@ -302,7 +338,7 @@ final class MainPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollec
         content?.removeFromSuperview()
         content = trail.last.map(make)
         let page = trail.last, on = page != nil
-        for view in [find, tabs, scroll] as [NSView] { view.isHidden = on }
+        for view in [bar, scroll] as [NSView] { view.isHidden = on }
         heading.isHidden = !on
         back.isHidden = !on
         gear.isHidden = on && page != .settings
@@ -430,7 +466,7 @@ final class MainPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollec
         reloadTabs()
         reload()
         scroll.contentView.scroll(to: .zero)
-        focusSearch()
+        focus()
     }
 
     private func nextTab(_ step: Int) {
@@ -491,11 +527,30 @@ final class MainPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollec
         reloadTabs()
         guard panel.isVisible else { return }
         reload()
-        focusSearch()
+        focus()
     }
 
-    private func focusSearch() {
-        panel.makeFirstResponder(search)
+    private func setSearching(_ on: Bool, animated: Bool = true) {
+        guard on != searching else { return }
+        searching = on
+        search.isHidden = !on
+        find.fillColor = on ? Theme.hover : .clear
+        NSAnimationContext.runAnimationGroup {
+            $0.duration = animated && !System.reducesMotion() ? 0.2 : 0
+            $0.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1)
+            $0.allowsImplicitAnimation = true
+            findWidth.constant = on ? Self.field : 32
+            glass.layoutSubtreeIfNeeded()
+        }
+    }
+
+    private func lensPressed() {
+        setSearching(!searching || !search.stringValue.isEmpty)
+        focus()
+    }
+
+    private func focus() {
+        panel.makeFirstResponder(searching ? search : keys)
         guard let editor = search.currentEditor() as? NSTextView else { return }
         editor.insertionPointColor = Theme.coral
         editor.setSelectedRange(NSRange(location: editor.string.utf16.count, length: 0))
@@ -509,7 +564,7 @@ final class MainPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollec
         index = n
         for i in [old, n] { (cards.item(at: i) as? CardItem)?.card.selected = i == n }
         guard reveal, let frame = cards.layoutAttributesForItem(at: IndexPath(item: n, section: 0))?.frame else { return }
-        cards.scrollToVisible(frame.insetBy(dx: -22, dy: 0))
+        cards.scrollToVisible(frame.insetBy(dx: -20, dy: 0))
     }
 
     /// With no group yet, this asks for the first one and puts the card in it.
@@ -578,6 +633,9 @@ final class MainPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollec
         switch event.charactersIgnoringModifiers {
         // People who press the usual pin shortcut also get here.
         case "g", "p": chooseGroup()
+        case "f":
+            setSearching(true)
+            focus()
         case "\u{7f}": delete()
         case "c" where (search.currentEditor()?.selectedRange.length ?? 0) == 0: copyItem()
         case let key? where Int(key).map { (1...9).contains($0) } == true: paste(Int(key)! - 1)
@@ -602,23 +660,29 @@ final class MainPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollec
             }
             return true
         }
-        let caret = textView.selectedRange()
         switch command {
-        case #selector(NSResponder.moveRight(_:)) where NSMaxRange(caret) == textView.string.utf16.count,
-            #selector(NSResponder.moveDown(_:)):
-            select(index + 1)
-        case #selector(NSResponder.moveLeft(_:)) where index > 0 || textView.string.isEmpty,
-            #selector(NSResponder.moveUp(_:)):
-            select(index - 1)
+        case #selector(NSResponder.moveRight(_:)) where NSMaxRange(textView.selectedRange()) < textView.string.utf16.count,
+            #selector(NSResponder.moveLeft(_:)) where index == 0 && !textView.string.isEmpty:
+            return false
+        default: return act(command)
+        }
+    }
+
+    private func act(_ command: Selector) -> Bool {
+        switch command {
+        case #selector(NSResponder.moveRight(_:)), #selector(NSResponder.moveDown(_:)): select(index + 1)
+        case #selector(NSResponder.moveLeft(_:)), #selector(NSResponder.moveUp(_:)): select(index - 1)
         case #selector(NSResponder.insertNewline(_:)):
             paste(plain: NSApp.currentEvent?.modifierFlags.contains(.shift) == true)
         case #selector(NSResponder.insertTab(_:)): nextTab(1)
         case #selector(NSResponder.insertBacktab(_:)): nextTab(-1)
         case #selector(NSResponder.cancelOperation(_:)):
-            if search.stringValue.isEmpty { close() } else {
+            if !searching { close() } else {
                 search.stringValue = ""
+                setSearching(false)
                 index = 0
                 reload()
+                focus()
             }
         default: return false
         }
@@ -635,6 +699,7 @@ final class MainPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollec
         let card = cell.card
         card.item = item
         card.group = groups.first { $0.id == item.group }
+        card.namesGroup = filter == .all
         card.selected = path.item == index
         card.select = { [weak self] in self?.select(path.item) }
         card.paste = { [weak self] in self?.paste() }

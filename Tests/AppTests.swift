@@ -164,7 +164,7 @@ extension AppTests {
         let color = "#E0202B"
         let bodies: [(Kind, String)] = [
             (.text, "Hello"), (.code, "let x = 1;"), (.link, "https://example.com/a/b"), (.link, "not a url %"),
-            (.color, "#FFC400"), (.color, "#000000"), (.file, "/etc/hosts"), (.file, ""), (.image, ""),
+            (.file, "/etc/hosts"), (.file, ""), (.image, ""),
         ]
         for (kind, body) in bodies {
             for group in [nil, Group(id: 1, name: "Bills", color: color)] {
@@ -174,14 +174,46 @@ extension AppTests {
                     id: 1, uuid: "a", kind: kind, title: "Title", body: body, app: "Notes", created: Date(), group: nil,
                     blob: nil, width: 10, height: 10)
                 if kind == .image, group != nil { card.thumbnail = NSImage(cgImage: picture("x"), size: .zero) }
-                #expect(close(card.pixels().color(200, 12), NSColor(hex: color)) == (group != nil))
+                #expect(close(card.pixels().color(110, 9), group == nil ? Theme.coral : NSColor(hex: color)))
                 card.selected = true
-                #expect(close(card.pixels().color(110, 1.5), Theme.coral))
+                #expect(close(card.pixels().color(110, 1.5), Theme.ink))
             }
         }
         let empty = CardView(frame: NSRect(origin: .zero, size: CardView.size))
         _ = empty.pixels()
         #expect(!empty.accessibilityPerformPress() || empty.item == nil)
+    }
+
+    @Test func aLongGroupNameLeavesTheTime() {
+        func header(_ name: String, named: Bool = true) -> Data {
+            let card = CardView(frame: NSRect(origin: .zero, size: CardView.size))
+            card.group = Group(id: 1, name: name, color: "#0A6CFF")
+            card.namesGroup = named
+            card.item = Item(
+                id: 1, uuid: "a", kind: .text, title: "", body: "", app: "", created: Date(timeIntervalSince1970: 0),
+                group: 1, blob: nil, width: 0, height: 0)
+            return card.pixels().tiffRepresentation!
+        }
+        let long = String(repeating: "Bills ", count: 20)
+        #expect(header(long) == header(long + "and more"))
+        #expect(header(long) != header(long, named: false))
+        #expect(header("One", named: false) == header("Two", named: false))
+    }
+
+    @Test func theOctopusPeeksFromEachSideWithRoom() {
+        let screen = CGRect(x: 0, y: 0, width: 1000, height: 800)
+        func angles(_ box: CGRect) -> Set<CGFloat> {
+            Set((0..<300).compactMap { _ in
+                guard let (point, angle) = Peek.spot(around: box, in: screen) else { return nil }
+                #expect(box.insetBy(dx: -2, dy: -2).insetBy(dx: -0.01, dy: -0.01).contains(point))
+                return angle
+            })
+        }
+        #expect(angles(CGRect(x: 200, y: 200, width: 400, height: 300)) == [0, .pi / 2, .pi, -.pi / 2])
+        #expect(angles(CGRect(x: 0, y: 0, width: 400, height: 300)) == [0, -.pi / 2])
+        #expect(angles(CGRect(x: 200, y: 200, width: 400, height: 30)) == [0, .pi])
+        #expect(angles(screen) == [0], "with no room outside, it looks out from the lower edge")
+        #expect(angles(CGRect(x: 200, y: 200, width: 30, height: 30)).isEmpty)
     }
 
     @Test func cardsShowATimeThatFits() {

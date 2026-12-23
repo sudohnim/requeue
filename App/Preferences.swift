@@ -60,6 +60,17 @@ enum Preferences {
         set { set(newValue, "keepDays") }
     }
 
+    /// Light or dark mode. Nil follows the system.
+    static var appearance: NSAppearance.Name? {
+        get { defaults.string(forKey: "appearance").map { .init($0) } }
+        set {
+            set(newValue?.rawValue, "appearance")
+            applyAppearance()
+        }
+    }
+
+    static func applyAppearance() { NSApp.appearance = appearance.flatMap(NSAppearance.init(named:)) }
+
     static var ignoredApps: [String] {
         get { defaults.stringArray(forKey: "ignoredApps") ?? ["com.apple.keychainaccess", "com.apple.Passwords"] }
         set { set(newValue, "ignoredApps") }

@@ -11,8 +11,8 @@ It lives in the menu bar, has no Dock icon, and keeps all of your data on your M
 
 ## What it does
 
-- **Keeps your copies.** Text, code, links, colors, images and files show as cards, newest first.
-- **Finds them fast.** Open the panel and type. Search stays below 20 ms with 100,000 items.
+- **Keeps your copies.** Text, code, links, images and files show as cards, newest first.
+- **Finds them fast.** Click the magnifying glass and type. Search stays below 20 ms with 100,000 items.
 - **Copies text from the screen.** Select an area of a video, a picture or a scanned page, and its text is on your clipboard. It reads QR codes too.
 - **Groups what you want to keep.** Each group has a name and a color, and its items never expire.
 - **Stays out of the way.** It uses less than 40 MB of memory.
@@ -60,7 +60,8 @@ In the main panel:
 | Tab | Go to the next group |
 | Cmd+Delete | Delete the card |
 | Cmd+, | Open the settings |
-| Esc | Clear the search, then close the panel |
+| Cmd+F | Open the search |
+| Esc | Close the search, then the panel |
 
 Right-click a group to change its color or name, or to delete it.
 

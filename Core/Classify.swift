@@ -6,7 +6,6 @@ private func matches(_ s: String, _ pattern: String) -> Bool {
 
 public func classify(_ raw: String) -> Kind {
     let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-    if matches(s, "^#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$") { return .color }
     if s.count < 4096, !s.contains(where: \.isWhitespace),
         matches(s, "^(https?://[^/]+|[a-z][a-z0-9+.-]*://.+|mailto:.+@.+)"), URL(string: s) != nil
     {

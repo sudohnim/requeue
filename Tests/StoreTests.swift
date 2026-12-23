@@ -16,7 +16,7 @@ func png(_ width: Int = 64, _ height: Int = 48) -> Data {
 }
 
 @Test(arguments: [
-    ("#0F7B6C", Kind.color), ("https://developer.apple.com/documentation", .link), ("mailto:a@b.co", .link),
+    ("#0F7B6C", Kind.text), ("https://developer.apple.com/documentation", .link), ("mailto:a@b.co", .link),
     ("SELECT id, kind\nFROM item\nORDER BY created DESC\nLIMIT 50;", .code), ("git log --oneline", .code),
     ("let x = foo(1);\nreturn x;", .code), ("Thanks for the report. I can reproduce it.", .text),
     ("Move the launch to 14 March\nHire two support engineers", .text), ("let me know if that works", .text),

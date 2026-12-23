@@ -1,7 +1,7 @@
 import Foundation
 
 public enum Kind: String, Sendable {
-    case text, code, link, color, image, file
+    case text, code, link, image, file
 }
 
 public struct Item: Equatable, Sendable {

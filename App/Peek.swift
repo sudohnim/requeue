@@ -15,7 +15,7 @@ final class Peek {
 
     init() {
         layer.bounds.size = Self.size
-        layer.anchorPoint = .zero
+        layer.anchorPoint = CGPoint(x: 0.5, y: Self.grip / Self.size.height)
         layer.isGeometryFlipped = true
         layer.opacity = 0
         let grid = Self.grid()
@@ -54,12 +54,30 @@ final class Peek {
         return layer
     }
 
-    /// Puts the edge at `y`, with the octopus to the left of `x`.
-    func place(x: CGFloat, y: CGFloat) {
+    /// Puts the middle of the hands on a point of an edge. The angle turns the octopus away from the edge.
+    func place(_ point: CGPoint, angle: CGFloat = 0) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        layer.position = CGPoint(x: x - Self.size.width, y: y - Self.grip)
+        layer.position = point
+        layer.transform = CATransform3DMakeRotation(angle, 0, 0, 1)
         CATransaction.commit()
+    }
+
+    /// A random place on a side of the box that has room on the screen. The bar needs the right end of the bottom side.
+    static func spot(around box: CGRect, in screen: CGRect, bar: CGFloat = 116) -> (point: CGPoint, angle: CGFloat)? {
+        let out = box.insetBy(dx: -2, dy: -2), rise = size.height - grip, margin = size.width / 2 + 6
+        func along(_ from: CGFloat, _ to: CGFloat) -> CGFloat? {
+            from + margin <= to - margin ? .random(in: from + margin...to - margin) : nil
+        }
+        let x = along(box.minX, box.maxX), low = along(box.minX, box.maxX - bar), y = along(box.minY, box.maxY)
+        let sides: [(CGPoint, CGFloat)?] = [
+            out.maxY + rise <= screen.maxY ? x.map { (CGPoint(x: $0, y: out.maxY), 0) } : nil,
+            out.minX - rise >= screen.minX ? y.map { (CGPoint(x: out.minX, y: $0), .pi / 2) } : nil,
+            out.minY - rise >= screen.minY ? low.map { (CGPoint(x: $0, y: out.minY), .pi) } : nil,
+            out.maxX + rise <= screen.maxX ? y.map { (CGPoint(x: out.maxX, y: $0), -.pi / 2) } : nil,
+        ]
+        // A box as large as the screen has room only inside.
+        return sides.compactMap { $0 }.randomElement() ?? low.map { (CGPoint(x: $0, y: box.minY), 0) }
     }
 
     /// It blinks once, and sinks.
@@ -82,7 +100,8 @@ final class Peek {
         stop()
         let far = width - Self.size.width
         let from = CGFloat.random(in: 0.1...0.9)
-        place(x: Self.size.width + from * far, y: Self.grip)
+        let half = Self.size.width / 2
+        place(CGPoint(x: half + from * far, y: Self.grip))
         layer.opacity = 1
         let still = System.reducesMotion()
         enter(layer, "opacity", still ? 0 : 1, 1)
@@ -93,7 +112,7 @@ final class Peek {
         // The walk starts at the random place, and the eyes look the way it goes.
         let lap = Double(far) * 2 / 7
         let skip = Double(from) * lap / 2
-        loop(layer, "position.x", [0, far, 0], [0, 0.5, 1], lap, skip)
+        loop(layer, "position.x", [half, half + far, half], [0, 0.5, 1], lap, skip)
         loop(eyes, "transform.translation.x", [0.9, 0.9, -0.9, -0.9, 0.9], [0, 0.495, 0.505, 0.995, 1], lap, skip)
         loop(eyes, "transform.scale.y", [1, 1, 0.1, 1], [0, 0.96, 0.98, 1], 4.5, 0)
         for (n, hand) in (hands.sublayers ?? []).enumerated() {

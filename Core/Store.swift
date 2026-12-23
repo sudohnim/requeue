@@ -6,7 +6,7 @@ import Foundation
 public final class Store: @unchecked Sendable {
     public static let changed = Notification.Name("RequeueStoreChanged")
     public static let groupColors = [
-        "#0A6CFF", "#FFC400", "#079A44", "#E0202B", "#7A3CFF", "#FF8A00", "#E91E82", "#008FB3",
+        "#0A6CFF", "#FFC400", "#079A44", "#C0102E", "#7A3CFF", "#FF8A00", "#E91E82", "#008FB3",
     ]
 
     let db: Database

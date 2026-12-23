@@ -15,6 +15,7 @@ extension AppTests {
     @Test func settingsReplaceTheCardsAndGoBack() async throws {
         try store.add(.text("one", app: ""))
         let s = try openPanel("two")
+        s.press("Search")
         s.type("tw")
         #expect(s.command(","))
         #expect(s.texts.contains("Settings") && s.buttons.map(\.label) == ["Clipboard", "Settings"])
@@ -75,6 +76,23 @@ extension AppTests {
         System.setOpensAtLogin = { _ in throw Refused() }
         s.control("Open at login").performClick(nil)
         #expect(asked.last == "report: the login item did not change")
+    }
+
+    @Test func settingsChangeTheAppearance() throws {
+        defer { NSApp.appearance = nil }
+        var look: NSPopUpButton { s.root.all(NSPopUpButton.self).first { $0.accessibilityLabel() == "Appearance" }! }
+        let s = try openSettings()
+        #expect(look.titleOfSelectedItem == "System")
+        look.menu!.performActionForItem(at: 2)
+        #expect(NSApp.appearance?.name == .darkAqua)
+        s.main.open(.settings)
+        #expect(look.titleOfSelectedItem == "Dark")
+        look.menu!.performActionForItem(at: 1)
+        #expect(NSApp.appearance?.name == .aqua)
+        look.menu!.performActionForItem(at: 0)
+        #expect(NSApp.appearance == nil)
+        s.control("Open tutorial").performClick(nil)
+        #expect(s.guides == 1)
     }
 
     @Test func settingsListIgnoredApps() throws {

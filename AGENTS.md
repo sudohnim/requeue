@@ -7,11 +7,11 @@ It is a small, local app: memory, storage and latency come before features.
 
 Use these words in code, in the interface and in commit messages.
 
-- **Item**: one entry in the history, with a `Kind`: text, code, link, color, image or file.
+- **Item**: one entry in the history, with a `Kind`: text, code, link, image or file.
 - **Clip**: a copy that is not stored yet.
 - **Group**: a named, colored set of items. An item is in one group or in none.
 - **Main panel**: the panel at the bottom of the screen. It shows the history or one page: the settings or sync.
-- **Card**: the view of one item in the main panel.
+- **Card**: the view of one item in the main panel. The header color shows the group, and coral means no group. The mark in the header shows the kind.
 - **Capture**: a selection on the screen that becomes text or an image.
 - **Bar**: the row of icons below a capture.
 - **Watcher**: the part that sees a new copy and stores it.
@@ -141,7 +141,7 @@ Measure a release build before you finish a change that can affect these:
 
 ## Design rules
 
-- Coral `#E4573D` is the only accent. Group colors are the only other strong colors.
+- Coral `#E4573D` is the only accent. Group colors are the only other strong colors, and no group color can look like coral.
 - The octopus is a small sign of the brand. It never covers content or slows a task.
 - Settings are one view in the main panel, with no tabs, no separate window and no menu.
 - The guide is the only separate window. It leaves room for the main panel below it.

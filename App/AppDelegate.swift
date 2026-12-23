@@ -13,6 +13,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let keys = HotKeys()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        Preferences.applyAppearance()
         do { store = try Store(directory: Preferences.folder) } catch {
             let alert = NSAlert()
             alert.messageText = "Requeue cannot open its history"

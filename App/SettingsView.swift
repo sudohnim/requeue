@@ -185,6 +185,17 @@ final class SettingsView: NSStackView {
         }
         keep.selectItem(at: choices.firstIndex { $0.0 == Preferences.keepDays } ?? 2)
         keep.setAccessibilityLabel("Delete items after")
+        let looks: [(NSAppearance.Name?, String)] = [(nil, "System"), (.aqua, "Light"), (.darkAqua, "Dark")]
+        let look = NSPopUpButton()
+        for (value, name) in looks {
+            look.menu?.addItem(ActionItem(name) { Preferences.appearance = value })
+        }
+        look.selectItem(at: looks.firstIndex { $0.0 == Preferences.appearance } ?? 0)
+        look.setAccessibilityLabel("Appearance")
+        let app = NSStackView(views: [
+            button("Tutorial", "Open tutorial", tutorial), BlockButton("Quit") { _ in System.quit() },
+        ])
+        app.spacing = 8
         let ignored = BlockButton(Self.ignoredTitle()) { [weak self] in self?.chooseIgnored($0) }
         delete.spacing = 8
         askToDelete(false)
@@ -199,10 +210,10 @@ final class SettingsView: NSStackView {
                 ("Sync", account(sync, openSync)),
             ]),
             RowGroup([
+                ("Appearance", look),
                 ("Pasting", access(System.canPaste(), "Allow pasting", Paster.ask)),
                 ("Screen reading", access(System.canCapture(), "Allow screen reading", Capture.askForAccess)),
-                ("Tutorial", button("Open", "Open tutorial", tutorial)),
-                ("Quit Requeue", BlockButton("Quit") { _ in System.quit() }),
+                ("Requeue", app),
             ]),
         ]
         question = columns[1].titles[2]

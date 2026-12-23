@@ -127,10 +127,8 @@ private final class SelectionView: NSView {
     }
 
     func peek() {
-        guard selection.width >= 90 else { return }
-        let above = selection.maxY + 2
-        let room = above + Peek.size.height - Peek.grip <= bounds.maxY
-        mascot.place(x: selection.maxX - 18, y: room ? above : selection.minY)
+        guard let spot = Peek.spot(around: selection, in: bounds) else { return }
+        mascot.place(spot.point, angle: spot.angle)
         mascot.play()
     }
 }

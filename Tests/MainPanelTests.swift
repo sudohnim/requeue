@@ -39,7 +39,7 @@ extension AppTests {
         var search: NSTextField { root.all(NSTextField.self).first { $0.accessibilityLabel() == "Search clipboard" }! }
         var naming: NSTextField? { root.all(NSTextField.self).first { $0.placeholderString == "Group name" } }
         var buttons: [PillButton] { root.all(PillButton.self).filter { !$0.isHiddenOrHasHiddenAncestor } }
-        var tabs: [String] { buttons.map(\.label).filter { !["New group", "Settings"].contains($0) } }
+        var tabs: [String] { buttons.map(\.label).filter { !["New group", "Settings", "Search"].contains($0) } }
         var grid: NSCollectionView { root.all(NSCollectionView.self)[0] }
         var cards: [CardView] {
             root.layoutSubtreeIfNeeded()
@@ -56,7 +56,7 @@ extension AppTests {
         }
         func press(_ label: String) { buttons.first { $0.label == label }!.performClick(nil) }
         func type(_ text: String) { editor.insertText(text, replacementRange: editor.selectedRange()) }
-        func send(_ command: Selector) { editor.doCommand(by: command) }
+        func send(_ command: Selector) { panel!.firstResponder!.doCommand(by: command) }
         @discardableResult func command(_ key: String) -> Bool {
             panel!.performKeyEquivalent(with: RequeueTests.key(key, 0, .command))
         }
@@ -110,6 +110,7 @@ extension AppTests {
 
     @Test func searchFiltersAndEscapeClears() throws {
         let s = try openPanel("Invoice 2291", "Lunch")
+        s.press("Search")
         s.type("inv")
         #expect(s.titles == ["Invoice 2291"])
         s.type("zzz")
@@ -118,6 +119,36 @@ extension AppTests {
         #expect(s.titles.count == 2)
         s.send(#selector(NSResponder.cancelOperation(_:)))
         #expect(s.panel == nil)
+    }
+
+    @Test func searchOpensFromItsIconAndClosesWithEscape() throws {
+        let s = try openPanel("one", "two")
+        let box = s.buttons.first { $0.label == "Search" }!.superview!
+        var width: CGFloat { box.frame.width }
+        #expect(width == 32)
+        let lens = s.buttons.first { $0.label == "Search" }!, tab = s.buttons.first { $0.label == "Clipboard" }!
+        #expect(lens.convert(lens.bounds, to: nil).maxX < tab.convert(tab.bounds, to: nil).minX)
+        s.press("Search")
+        #expect(width > 200)
+        s.press("Search")
+        #expect(width == 32)
+        s.command("f")
+        #expect(width > 200)
+        s.send(#selector(NSResponder.cancelOperation(_:)))
+        #expect(width == 32 && s.panel != nil)
+        #expect(!(s.panel!.firstResponder is NSText), "a closed search shows no cursor")
+        s.panel!.sendEvent(key("t"))
+        #expect(width == 32 && s.titles.count == 2)
+        s.panel!.sendEvent(key("\u{F703}", 124, [.function, .numericPad]))
+        #expect(s.selected == "one")
+        s.press("Search")
+        s.type("tw")
+        #expect(s.titles == ["two"])
+        s.press("Search")
+        #expect(width > 200, "a search with text stays open")
+        s.main.close()
+        s.main.open()
+        #expect(width == 32 && s.titles.count == 2)
     }
 
     @Test func returnPastesTheSelectedCard() async throws {
@@ -227,11 +258,11 @@ extension AppTests {
         try store.setGroup(store.add(.text("bill", app: "")), id)
         let s = try openPanel("other")
         s.send(#selector(NSResponder.insertTab(_:)))
-        #expect(s.titles == ["bill"])
+        #expect(s.titles == ["bill"] && !s.cards[0].namesGroup)
         s.send(#selector(NSResponder.insertTab(_:)))
         #expect(s.texts.contains("Nothing here yet"))
         s.send(#selector(NSResponder.insertTab(_:)))
-        #expect(s.titles == ["other", "bill"])
+        #expect(s.titles == ["other", "bill"] && s.cards[1].namesGroup)
         s.send(#selector(NSResponder.insertBacktab(_:)))
         #expect(s.titles.isEmpty)
 
@@ -277,7 +308,7 @@ extension AppTests {
         #expect(s.panel == nil)
         s.main.open()
         let pill = s.cards[0]
-        pill.mouseDown(with: click(.leftMouseDown, pill.convert(NSPoint(x: 180, y: 185), to: nil), in: s.panel))
+        pill.mouseDown(with: click(.leftMouseDown, pill.convert(NSPoint(x: 180, y: 190), to: nil), in: s.panel))
         #expect(s.panel == nil)
     }
 
@@ -288,6 +319,7 @@ extension AppTests {
         #expect(s.cards[0].menu(for: click(.rightMouseDown, .zero))?.items.map(\.title).contains("Paste as Plain Text") == false)
         s.main.close()
         s.main.open()
+        s.command("f")
         s.type("Image")
         try await until("the picture comes again") { s.cards.first?.thumbnail != nil }
         s.type(" ")
@@ -315,12 +347,13 @@ extension AppTests {
         let place = s.cards[0].convert(s.cards[0].bounds, to: nil)
         s.grid.enclosingScrollView!.scrollerStyle = .legacy
         #expect(s.cards[0].convert(s.cards[0].bounds, to: nil) == place)
-        #expect(place.minY == 16 && s.root.bounds.maxY - place.maxY == 58)
+        #expect(place.minY == 14 && s.root.bounds.maxY - place.maxY == 56)
     }
 
     @Test func panelSurvivesABrokenStore() throws {
         let s = try openPanel("one")
         try store.db.script("DROP TABLE item")
+        s.command("f")
         s.type("x")
         #expect(s.titles.isEmpty)
     }
