@@ -1,0 +1,26 @@
+[package]
+name = "requeue-relay"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+axum = "0.8.9"
+base64 = "0.23.1"
+futures-util = "0.3.34"
+getrandom = "0.4.4"
+hex = "0.4.3"
+jsonwebtoken = { version = "12.0.0", default-features = false, features = ["use_pem", "aws_lc_rs"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "form", "rustls"] }
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+rusty-s3 = "0.12"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+tokio = { version = "1.55.0", features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time", "fs"] }
+tokio-stream = { version = "0.1.19", features = ["sync"] }
+url = "2.5.9"
+uuid = { version = "1.29.3", features = ["v4"] }
+
+[dev-dependencies]
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "stream", "rustls"] }
+tempfile = "3.27.0"

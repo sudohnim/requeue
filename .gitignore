@@ -4,3 +4,5 @@ build/
 .swiftpm/
 .serena/
 .impeccable/
+relay/target/
+relay/data/
