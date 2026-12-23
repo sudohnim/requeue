@@ -106,7 +106,8 @@ Each environment has a volume at `/data` and these variables:
 - `RELAY_URL`: the public address, which is also in the callback address of each provider.
 - `R2_ENDPOINT`, `R2_BUCKET`, `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY`. The buckets are `requeue-staging` and `requeue-production`.
 - `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`.
-- `APPLE_CLIENT_ID`, only if the bundle ID changes. macOS signs a person in with Apple, and the relay checks the token.
+- `APPLE_KEY_ID` and `APPLE_PRIVATE_KEY`: a Sign in with Apple key. With it, a deleted account also leaves the Apple Account of the person.
+- `APPLE_CLIENT_ID` and `APPLE_TEAM_ID`, only if the bundle ID or the team changes. macOS signs a person in with Apple, and the relay checks the token.
 
 SQLite keeps accounts, devices and the list of items. R2 keeps the sealed content.
 The relay copies the database to the same storage once a day and keeps seven copies, with names that start with `backup`.

@@ -13,7 +13,7 @@ use futures_util::StreamExt;
 use jsonwebtoken::{Algorithm, EncodingKey, Header, jwk::Jwk};
 use requeue_relay::{
     App, Config, R2, Shared, router,
-    signin::{Google, Issuer},
+    signin::{Apple, AppleKey, Google},
 };
 use reqwest::{Client, Method, RequestBuilder, Response, StatusCode, redirect::Policy};
 use serde_json::{Value, json};
@@ -31,6 +31,7 @@ struct Fake {
     pem: Vec<u8>,
     claims: Mutex<Value>,
     form: Mutex<Value>,
+    revoked: Mutex<Vec<Value>>,
 }
 
 async fn keys(State(fake): State<Arc<Fake>>) -> Json<Value> {
@@ -42,7 +43,12 @@ async fn keys(State(fake): State<Arc<Fake>>) -> Json<Value> {
 
 async fn token(State(fake): State<Arc<Fake>>, Form(form): Form<Value>) -> Json<Value> {
     *fake.form.lock().unwrap() = form;
-    Json(json!({ "id_token": sign(&fake) }))
+    Json(json!({ "id_token": sign(&fake), "refresh_token": "refresh" }))
+}
+
+async fn revoke(State(fake): State<Arc<Fake>>, Form(form): Form<Value>) -> StatusCode {
+    fake.revoked.lock().unwrap().push(form);
+    StatusCode::OK
 }
 
 fn sign(fake: &Fake) -> String {
@@ -118,18 +124,28 @@ impl World {
     async fn start(remote: bool) -> World {
         let bucket = Bucket::default();
         let endpoint = serve(Router::new().fallback(r2).with_state(bucket.clone())).await;
-        let fake = Arc::new(Fake { pem: openssl("genrsa 2048"), claims: Mutex::default(), form: Mutex::default() });
+        let fake = Arc::new(Fake {
+            pem: openssl("genrsa 2048"),
+            claims: Mutex::default(),
+            form: Mutex::default(),
+            revoked: Mutex::default(),
+        });
         let provider = serve(
             Router::new()
                 .route("/keys", get(keys))
                 .route("/token", axum::routing::post(token))
+                .route("/revoke", axum::routing::post(revoke))
                 .with_state(fake.clone()),
         )
         .await;
         let mut google = Google::new("google-client".into(), "google-secret".into());
         google.token = format!("{provider}/token");
-        let mut apple = Issuer::apple("apple-client".into());
-        for issuer in [&mut google.issuer, &mut apple] {
+        let pem = String::from_utf8(openssl("genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256")).unwrap();
+        let key = AppleKey { team: "team".into(), id: "key".into(), pem };
+        let mut apple = Apple::new("apple-client".into(), Some(key));
+        apple.token = format!("{provider}/token");
+        apple.revoke = format!("{provider}/revoke");
+        for issuer in [&mut google.issuer, &mut apple.issuer] {
             issuer.keys = format!("{provider}/keys");
         }
         let folder = TempDir::new().unwrap();
@@ -178,7 +194,7 @@ impl World {
 
     /// Sends the token that macOS gives to the app.
     async fn apple(&self, nonce: &str) -> Response {
-        let body = json!({ "token": sign(&self.fake), "nonce": nonce, "device": "Test Mac" });
+        let body = json!({ "token": sign(&self.fake), "nonce": nonce, "code": "once", "device": "Test Mac" });
         self.at(Method::POST, "/sessions/apple").json(&body).send().await.unwrap()
     }
 
@@ -281,6 +297,26 @@ async fn apple_signs_in_with_the_token_of_the_mac() {
     let body = json!({ "token": "not a token", "nonce": "raw", "device": "Test Mac" });
     let answer = world.at(Method::POST, "/sessions/apple").json(&body).send().await.unwrap();
     assert_eq!(answer.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn a_deleted_account_leaves_the_apple_account_of_the_person() {
+    let world = World::new().await;
+    let mac = world.mac("apple", "bo").await;
+    let form = world.fake.form.lock().unwrap().clone();
+    assert_eq!((form["code"].clone(), form["client_id"].clone()), (json!("once"), json!("apple-client")));
+    assert_eq!(form["client_secret"].as_str().unwrap().split('.').count(), 3);
+    // A later sign-in without a code keeps the token.
+    world.claim("apple", "bo", hex::encode(Sha256::digest("raw")));
+    let body = json!({ "token": sign(&world.fake), "nonce": "raw", "device": "Test Mac" });
+    world.at(Method::POST, "/sessions/apple").json(&body).send().await.unwrap().error_for_status().unwrap();
+    assert_eq!(mac.status(Method::DELETE, "/account").await, StatusCode::NO_CONTENT);
+    let revoked = world.fake.revoked.lock().unwrap().clone();
+    assert_eq!((revoked.len(), revoked[0]["token"].clone()), (1, json!("refresh")));
+
+    let google = world.mac("google", "ana").await;
+    assert_eq!(google.status(Method::DELETE, "/account").await, StatusCode::NO_CONTENT);
+    assert_eq!(world.fake.revoked.lock().unwrap().len(), 1);
 }
 
 #[tokio::test]

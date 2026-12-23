@@ -12,7 +12,7 @@ use axum::{
     routing::{get, post},
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use jsonwebtoken::{Algorithm, DecodingKey, Validation, jwk::JwkSet};
+use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation, jwk::JwkSet};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -36,15 +36,70 @@ pub struct Issuer {
     pub client: String,
 }
 
-impl Issuer {
+#[derive(Clone)]
+pub struct AppleKey {
+    pub team: String,
+    pub id: String,
+    pub pem: String,
+}
+
+#[derive(Clone)]
+pub struct Apple {
+    pub issuer: Issuer,
+    pub token: String,
+    pub revoke: String,
+    /// Without the key, people can sign in, but a deleted account stays in their Apple settings.
+    pub key: Option<AppleKey>,
+}
+
+impl Apple {
     /// The app asks macOS for the token, so the client is the bundle ID.
-    pub fn apple(client: String) -> Self {
-        Issuer {
-            name: "apple",
-            issuer: "https://appleid.apple.com".into(),
-            keys: "https://appleid.apple.com/auth/keys".into(),
-            client,
+    pub fn new(client: String, key: Option<AppleKey>) -> Self {
+        Apple {
+            issuer: Issuer {
+                name: "apple",
+                issuer: "https://appleid.apple.com".into(),
+                keys: "https://appleid.apple.com/auth/keys".into(),
+                client,
+            },
+            token: "https://appleid.apple.com/auth/token".into(),
+            revoke: "https://appleid.apple.com/auth/revoke".into(),
+            key,
         }
+    }
+
+    /// Apple wants a short token, signed with the key of the developer team.
+    fn secret(&self, key: &AppleKey) -> Result<String> {
+        let mut header = Header::new(Algorithm::ES256);
+        header.kid = Some(key.id.clone());
+        let claims = serde_json::json!({
+            "iss": key.team, "iat": now(), "exp": now() + 300, "aud": self.issuer.issuer, "sub": self.issuer.client,
+        });
+        Ok(jsonwebtoken::encode(&header, &claims, &EncodingKey::from_ec_pem(key.pem.as_bytes())?)?)
+    }
+
+    async fn ask(&self, app: &Shared, key: &AppleKey, url: &str, form: &[(&str, &str)]) -> Result<reqwest::Response> {
+        let secret = self.secret(key)?;
+        let form = [form, &[("client_id", &self.issuer.client), ("client_secret", &secret)]].concat();
+        Ok(app.http.post(url).form(&form).send().await?.error_for_status()?)
+    }
+
+    /// Turns the one-time code of a sign-in into the token that `revoke` needs later.
+    async fn refresh(&self, app: &Shared, key: &AppleKey, code: &str) -> Result<String> {
+        #[derive(Deserialize)]
+        struct Tokens {
+            refresh_token: String,
+        }
+        let form = [("grant_type", "authorization_code"), ("code", code)];
+        let tokens: Tokens = self.ask(app, key, &self.token, &form).await?.json().await?;
+        Ok(tokens.refresh_token)
+    }
+
+    /// Takes Requeue out of the Apple Account of a person who deletes the account here.
+    pub async fn revoke(&self, app: &Shared, token: &str) -> Result<()> {
+        let key = self.key.as_ref().ok_or(Error::NotFound)?;
+        self.ask(app, key, &self.revoke, &[("token", token), ("token_type_hint", "refresh_token")]).await?;
+        Ok(())
     }
 }
 
@@ -201,7 +256,8 @@ fn account_of(db: &Connection, provider: &str, claims: Claims) -> Result<String>
     }
     let id = Uuid::new_v4().to_string();
     db.execute("INSERT INTO account (id, email, created) VALUES (?, ?, ?)", params![id, email, now()])?;
-    db.execute("INSERT INTO identity VALUES (?, ?, ?)", params![provider, claims.sub, id])?;
+    let sql = "INSERT INTO identity (provider, subject, account) VALUES (?, ?, ?)";
+    db.execute(sql, params![provider, claims.sub, id])?;
     Ok(id)
 }
 
@@ -282,13 +338,24 @@ struct AppleSession {
     token: String,
     /// The token holds only the hash, so a stolen token is useless without this.
     nonce: String,
+    code: Option<String>,
     device: String,
 }
 
 async fn apple_session(State(app): State<Shared>, Json(new): Json<AppleSession>) -> Result<Json<Session>> {
-    let claims = check(&app, &app.apple, &new.token, &hash(&new.nonce)).await?;
+    let claims = check(&app, &app.apple.issuer, &new.token, &hash(&new.nonce)).await?;
+    let mut refresh = None;
+    if let (Some(key), Some(code)) = (&app.apple.key, &new.code) {
+        match app.apple.refresh(&app, key, code).await {
+            Ok(token) => refresh = Some(token),
+            Err(e) => eprintln!("apple gave no token to revoke: {e:?}"),
+        }
+    }
     let work = move |db: &Connection| {
         let account = account_of(db, "apple", claims)?;
+        if refresh.is_some() {
+            db.execute("UPDATE identity SET refresh = ? WHERE account = ?", params![refresh, account])?;
+        }
         add_device(db, &account, &new.device)
     };
     Ok(Json(app.db.run(work).await?))

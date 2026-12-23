@@ -19,7 +19,8 @@ CREATE TABLE IF NOT EXISTS account (
     seq INTEGER NOT NULL DEFAULT 0, recovery BLOB, proof TEXT);
 CREATE TABLE IF NOT EXISTS identity (
     provider TEXT NOT NULL, subject TEXT NOT NULL,
-    account TEXT NOT NULL REFERENCES account(id) ON DELETE CASCADE, PRIMARY KEY (provider, subject));
+    account TEXT NOT NULL REFERENCES account(id) ON DELETE CASCADE, refresh TEXT,
+    PRIMARY KEY (provider, subject));
 CREATE TABLE IF NOT EXISTS pending (
     state TEXT PRIMARY KEY, provider TEXT NOT NULL, challenge TEXT NOT NULL, nonce TEXT NOT NULL,
     verifier TEXT NOT NULL, expires INTEGER NOT NULL);
@@ -56,6 +57,9 @@ impl Db {
                 "ALTER TABLE device ADD COLUMN commitment TEXT; ALTER TABLE device ADD COLUMN nonce TEXT;
                  ALTER TABLE device ADD COLUMN reveal TEXT;",
             )?;
+        }
+        if connection.prepare("SELECT refresh FROM identity").is_err() {
+            connection.execute_batch("ALTER TABLE identity ADD COLUMN refresh TEXT")?;
         }
         Ok(Db(Arc::new(Mutex::new(connection))))
     }

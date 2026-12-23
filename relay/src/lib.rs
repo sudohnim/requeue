@@ -33,7 +33,7 @@ pub struct Config {
     pub url: String,
     pub folder: PathBuf,
     pub google: Option<signin::Google>,
-    pub apple: signin::Issuer,
+    pub apple: signin::Apple,
     pub r2: Option<R2>,
 }
 
@@ -43,7 +43,7 @@ pub struct App {
     folder: PathBuf,
     pub url: String,
     pub google: Option<signin::Google>,
-    pub apple: signin::Issuer,
+    pub apple: signin::Apple,
     pub http: reqwest::Client,
     /// Tells open event streams about a change: the account and its newest number.
     pub news: broadcast::Sender<(String, i64)>,

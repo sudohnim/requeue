@@ -113,13 +113,22 @@ async fn account(State(app): State<Shared>, me: Device) -> Result<Json<Account>>
 
 async fn delete_account(State(app): State<Shared>, me: Device) -> Result<StatusCode> {
     let account = me.account.clone();
-    app.db
+    let tokens: Vec<String> = app
+        .db
         .run(move |db| {
+            let mut found = db.prepare("SELECT refresh FROM identity WHERE account = ? AND refresh IS NOT NULL")?;
+            let tokens = found.query_map([&account], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
             discard_all(db, &account)?;
-            Ok(db.execute("DELETE FROM account WHERE id = ?", [account])?)
+            db.execute("DELETE FROM account WHERE id = ?", [account])?;
+            Ok(tokens)
         })
         .await?;
     tell(&app, me.account, 0);
+    for token in tokens {
+        if let Err(e) = app.apple.revoke(&app, &token).await {
+            eprintln!("apple did not revoke a token: {e:?}");
+        }
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
