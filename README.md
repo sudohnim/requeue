@@ -19,7 +19,9 @@ It lives in the menu bar, has no Dock icon, and keeps all of your data on your M
 
 ## Install
 
-There is no download yet, so you build it.
+Requeue comes soon to the Mac App Store.
+It costs $9.99 a year after a free trial of 14 days.
+Until then, you build it. A build from source has no plan and no limit.
 You need macOS 26 and Xcode 26.
 
 ```bash
@@ -74,7 +76,7 @@ Three icons show below it: text, image, and add to group.
 
 Click the gear in the main panel.
 Requeue deletes items after 30 days, unless they are in a group.
-You can change that time, ignore some apps, stop new copies, or delete everything.
+You can change that time, ignore some apps, stop new copies, stop the usage counts, or delete everything.
 
 ## Sync
 
@@ -88,12 +90,18 @@ You can keep groups equal on up to ten Macs.
 
 Your Mac encrypts each item before it leaves, so the server cannot read it.
 If you lose all your Macs, the recovery key opens your groups again. Without it, nobody can open them.
+When you remove a Mac, your other Macs make a new key, and the removed Mac gets nothing more.
+You can delete your account and its data on the server from the same page.
 Files do not sync, because Requeue keeps only their location.
 
 ## Privacy
 
-Requeue needs no account and has no analytics.
-It uses the network only if you sign in, and then it sends only the groups that you choose.
+Requeue needs no account.
+Your copies leave your Mac only if you sign in, and then only in the groups that you choose.
+Requeue counts how often people use each part and reports errors, so that it can get better.
+These counts have a random number, but no copies, no names and no account.
+You can turn them off in the settings.
+The [privacy policy](https://sudohnim.com/privacy) has the details.
 It skips copies that password managers mark as private, and it ignores Passwords and Keychain Access.
 Your history is in `~/Library/Application Support/Requeue`, and only your user account can read that folder.
 The history is not encrypted, so turn on FileVault.
