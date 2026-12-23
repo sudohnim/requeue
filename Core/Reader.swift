@@ -40,7 +40,7 @@ public enum Reader {
     private static func recognize(_ image: CGImage) throws -> Reading {
         let words = VNRecognizeTextRequest()
         words.recognitionLevel = .accurate
-        words.usesLanguageCorrection = true
+        words.usesLanguageCorrection = false
         words.automaticallyDetectsLanguage = true
         let codes = VNDetectBarcodesRequest()
         try VNImageRequestHandler(cgImage: image).perform([words, codes])
