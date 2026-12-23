@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Ship Requeue.
+#   bin/deploy mac dev            build the App Store version and send it to TestFlight
+#   bin/deploy mac prod           the same, then submit it for review
+#   bin/deploy mac listing        send the text and the pictures in fastlane/ to the App Store
+#   bin/deploy relay staging      deploy the relay
+#   bin/deploy relay production
+# A step that people see asks first. CI=1 skips the question.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+usage() { sed -n '3,7s/^#   //p' "$0" >&2; exit 2; }
+fail() { echo "$1" >&2; exit 1; }
+ask() {
+    [[ -n "${CI:-}" ]] && return
+    read -r -p "$1 [y/N] " answer
+    [[ "$answer" == [yY] ]] || fail "stopped"
+}
+
+mac() {
+    export LANG=en_US.UTF-8 BUNDLE_PATH=vendor/bundle
+    [[ -f fastlane/.env || -n "${ASC_KEY_ID:-}" ]] || fail "put ASC_KEY_ID and ASC_ISSUER_ID in fastlane/.env"
+    bundle check >/dev/null || bundle install
+    case "$1" in
+        dev) ;;
+        prod) ask "Submit Requeue $(bin/version) to App Review?" ;;
+        listing) ask "Replace the App Store listing?" ;;
+        *) usage ;;
+    esac
+    if [[ "$1" != listing ]]; then
+        curl -fsS -m 10 "$(relay_url production)/health" >/dev/null || fail "the production relay does not answer"
+        bin/test
+    fi
+    bundle exec fastlane mac "$1"
+}
+
+relay_url() {
+    case "$1" in
+        staging) echo https://relay-staging-b31ac674.up.railway.app ;;
+        production) echo https://relay-production-e6f28351.up.railway.app ;;
+        *) usage ;;
+    esac
+}
+
+relay() {
+    url="$(relay_url "$1")"
+    cd relay
+    cargo test --quiet
+    [[ "$1" == staging ]] || ask "Deploy to the live relay?"
+    # Without --detach, this waits for the build and fails with it.
+    railway up --service relay --environment "$1" --ci
+    for _ in $(seq 30); do
+        if health="$(curl -fsS -m 10 "$url/health")"; then echo "$health"; return; fi
+        sleep 5
+    done
+    fail "the relay does not answer. See: railway logs --service relay --environment $1"
+}
+
+[[ $# == 2 ]] || usage
+case "$1" in
+    mac) mac "$2" ;;
+    relay) relay "$2" ;;
+    *) usage ;;
+esac

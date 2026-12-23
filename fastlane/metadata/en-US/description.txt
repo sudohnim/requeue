@@ -1,0 +1,29 @@
+You copied something. Then you copied something else. The first thing is gone.
+
+Not any more. This is Taco. Taco is an octopus, lives in your menu bar, and holds on to everything you copy.
+
+IT COMES BACK
+Press Command-Shift-V in any app. Your copies slide up from the bottom of the screen: text, code, links, images and files. Press Return, and the one you want is pasted.
+
+COPY WHAT YOU CAN'T SELECT
+Press Command-Shift-2 and drag over a video, a picture, a scan or a slide. The text in it is on your clipboard. It reads QR codes too, and it all happens on your Mac.
+
+KEEP THE GOOD ONES
+Put a copy in a group with a name and a color, and it never expires. Addresses, replies, code, that one emoji. Everything else cleans itself up after 30 days, or when you say.
+
+FIND IT
+Type a word. The answer is there before you finish.
+
+ON ALL YOUR MACS, IF YOU WANT
+Choose the groups that sync. Your Mac encrypts each copy before it leaves, so nobody else can read it, us included. The rest of your history never leaves your Mac.
+
+IT STAYS OUT OF THE WAY
+No Dock icon. No window to manage. Almost no memory. Requeue skips what your password manager marks as private, and it ignores the apps you choose.
+
+WHAT IT COSTS
+Requeue Yearly is $9.99 a year in the United States, and the first 14 days are free. Prices differ by country. The plan renews each year until you cancel in the App Store, at least 24 hours before the period ends.
+
+Needs a Mac with Apple silicon and macOS 26.
+
+Terms of Use (EULA): https://www.apple.com/legal/internet-services/itunes/dev/stdeula/
+Privacy Policy: https://sudohnim.com/privacy

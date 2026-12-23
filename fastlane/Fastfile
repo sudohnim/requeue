@@ -1,0 +1,61 @@
+# bin/deploy is the front door to these lanes.
+ENV["FASTLANE_SKIP_DOCS"] = "1"
+ENV["FASTLANE_SKIP_UPDATE_CHECK"] = "1"
+REPO = File.expand_path("..", __dir__)
+APP = "com.sudohnim.requeue"
+
+platform :mac do
+  def asc_key
+    app_store_connect_api_key(
+      key_id: ENV.fetch("ASC_KEY_ID"),
+      issuer_id: ENV.fetch("ASC_ISSUER_ID"),
+      key_filepath: File.expand_path("~/.appstoreconnect/private_keys/AuthKey_#{ENV.fetch("ASC_KEY_ID")}.p8"),
+    )
+  end
+
+  def upload(key, wait)
+    latest = latest_testflight_build_number(api_key: key, app_identifier: APP, platform: "osx", initial_build_number: 0)
+    # TestFlight does not list a build at once, so the last number of this checkout counts too.
+    stamp = File.join(REPO, "fastlane", ".build-number")
+    local = File.exist?(stamp) ? File.read(stamp).to_i : 0
+    build = (ENV["BUILD"] || [latest.to_i, local].max + 1).to_s
+    sh({ "BUILD" => build }, File.join(REPO, "bin", "release"))
+    pilot(
+      api_key: key, app_identifier: APP, app_platform: "osx", pkg: File.join(REPO, "build", "store", "Requeue.pkg"),
+      skip_waiting_for_build_processing: !wait,
+    )
+    File.write(stamp, build)
+    build
+  end
+
+  def listing(key, **options)
+    deliver(
+      api_key: key, app_identifier: APP, platform: "osx", app_version: sh(File.join(REPO, "bin", "version")).strip,
+      skip_binary_upload: true, overwrite_screenshots: true, run_precheck_before_submit: false, force: true,
+      metadata_path: File.join(REPO, "fastlane", "metadata"), screenshots_path: File.join(REPO, "fastlane", "screenshots"),
+      **options,
+    )
+  end
+
+  desc "Send a build to TestFlight"
+  lane :dev do
+    UI.success("Build #{upload(asc_key, false)} is on TestFlight.")
+  end
+
+  desc "Send the text and the pictures of the listing"
+  lane :listing do
+    listing(asc_key)
+  end
+
+  desc "Send a build and submit it for review. It goes live on approval."
+  lane :prod do
+    key = asc_key
+    listing(
+      key, build_number: upload(key, true), submit_for_review: true, automatic_release: true,
+      submission_information: {
+        add_id_info_uses_idfa: false, export_compliance_uses_encryption: false,
+        content_rights_contains_third_party_content: false,
+      },
+    )
+  end
+end

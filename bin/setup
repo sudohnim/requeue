@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Check that this Mac can build Requeue. With --release, also check what a release needs.
+set -uo pipefail
+cd "$(dirname "$0")/.."
+missing=0
+need() {
+    if eval "$2" >/dev/null 2>&1; then echo "ok       $1"; else echo "missing  $1: $3"; missing=1; fi
+}
+need "macOS 26" '[[ "$(sw_vers -productVersion | cut -d. -f1)" -ge 26 ]]' "update macOS"
+need "Swift 6.2" 'swift --version 2>/dev/null | grep -Eq "version (6\.[2-9]|[7-9])"' "install Xcode 26 or later"
+need "Rust" "cargo --version" "https://rustup.rs"
+need "jq" "jq --version" "brew install jq"
+if [[ "${1:-}" == "--release" ]]; then
+    profiles="$HOME/.appstoreconnect/profiles"
+    need "Developer ID" 'security find-identity -v -p codesigning | grep "Developer ID Application"' "make it in Xcode"
+    need "App Store certificate" 'security find-identity -v | grep "3rd Party Mac Developer Application"' "make it in Xcode"
+    need "Installer certificate" 'security find-identity -v | grep "3rd Party Mac Developer Installer"' "make it in Xcode"
+    need "App Store profile" '[[ -f "$profiles/Requeue.provisionprofile" ]]' "download it to $profiles"
+    need "development profile" '[[ -f "$profiles/Requeue.dev.provisionprofile" ]]' "download it to $profiles"
+    need "App Store Connect key" 'ls "$HOME"/.appstoreconnect/private_keys/AuthKey_*.p8' "download it there"
+    need "fastlane/.env" "[[ -f fastlane/.env ]]" "add ASC_KEY_ID and ASC_ISSUER_ID"
+    need "bundler" "bundle --version" "brew install ruby"
+    need "Railway" "railway whoami" "brew install railway, then railway login"
+fi
+exit $missing

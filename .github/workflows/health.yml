@@ -1,0 +1,16 @@
+name: health
+
+# GitHub sends the owner an email when this fails.
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  relay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: curl -fsS --retry 5 --retry-all-errors --retry-delay 20 -m 15 https://relay-production-e6f28351.up.railway.app/health

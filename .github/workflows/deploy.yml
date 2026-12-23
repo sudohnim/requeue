@@ -1,0 +1,67 @@
+name: deploy
+
+# Each green push to main sends a new version to TestFlight when the app changed.
+# The repository variable DEPLOY_MAS turns this on. Until then, use bin/deploy.
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+# Two deploys at once pick the same version.
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+  # Above each build number that a manual deploy uses.
+  BUILD_BASE: 1000
+
+jobs:
+  plan:
+    # A pull request from a fork can also have a branch with the name main.
+    if: >-
+      vars.DEPLOY_MAS == 'true' && (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' ||
+      github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      mas: ${{ steps.plan.outputs.mas }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ env.SHA }}
+          fetch-depth: 0
+      - id: plan
+        run: bin/version plan
+
+  mas:
+    needs: plan
+    if: needs.plan.outputs.mas == 'true'
+    # This Mac has the certificates, the profiles and the App Store Connect key.
+    runs-on: [self-hosted, requeue-mac]
+    timeout-minutes: 45
+    env:
+      LANG: en_US.UTF-8
+      BUNDLE_PATH: vendor/bundle
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ env.SHA }}
+      - run: bin/version set "$VERSION"
+      - run: bundle install
+      - name: Build and send to TestFlight
+        run: BUILD=$((BUILD_BASE + GITHUB_RUN_NUMBER)) bundle exec fastlane mac dev
+      - name: Tag what shipped
+        run: |
+          git tag "mas-v$VERSION" "$SHA"
+          git push origin "mas-v$VERSION"

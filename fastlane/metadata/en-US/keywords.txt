@@ -1,0 +1,1 @@
+paste,copy,history,ocr,pasteboard,screenshot,snippet,extract,qr,sync,image,menu bar,productivity

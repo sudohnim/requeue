@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+"""The version of the Mac app, and whether a deploy ships it.
+
+    bin/version              print the version in App/Info.plist
+    bin/version set 1.2.0    write a new version
+    bin/version plan         what a deploy of HEAD ships (CI writes it to GITHUB_OUTPUT)
+
+A `mas-v<version>` tag marks each commit that shipped. A deploy moves the version one patch when
+a file of the app changed since the last tag. A version in the repo above that tag ships as it is.
+"""
+
+import os
+import plistlib
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+PLIST = REPO / "App" / "Info.plist"
+PATHS = ("App/", "Core/", "Package.swift", "bin/release")
+
+
+def parse(text: str) -> tuple[int, ...] | None:
+    match = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", text)
+    return tuple(map(int, match.groups())) if match else None
+
+
+def git(*args: str) -> list[str]:
+    done = subprocess.run(
+        ["git", *args], cwd=REPO, check=True, capture_output=True, text=True
+    )
+    return done.stdout.split()
+
+
+def current() -> str:
+    return plistlib.loads(PLIST.read_bytes())["CFBundleShortVersionString"]
+
+
+def decide(last: tuple[int, ...] | None, repo: tuple[int, ...], changed: bool) -> str:
+    if last is None or repo > last:
+        return ".".join(map(str, repo))
+    return f"{last[0]}.{last[1]}.{last[2] + 1}" if changed else ""
+
+
+def plan() -> str:
+    tags = [parse(t.removeprefix("mas-v")) for t in git("tag", "--list", "mas-v*")]
+    last = max((t for t in tags if t), default=None)
+    changed = last is None or any(
+        f.startswith(PATHS)
+        for f in git("diff", "--name-only", f"mas-v{'.'.join(map(str, last))}..HEAD")
+    )
+    version = decide(last, parse(current()), changed)
+    return f"version={version}\nmas={str(bool(version)).lower()}\n"
+
+
+def main(args: list[str]) -> None:
+    if not args:
+        print(current())
+    elif args[0] == "set" and len(args) == 2 and parse(args[1]):
+        pattern = r"(<key>CFBundleShortVersionString</key>\s*<string>)[^<]+"
+        PLIST.write_text(re.sub(pattern, rf"\g<1>{args[1]}", PLIST.read_text()))
+    elif args == ["plan"]:
+        out = plan()
+        print(out, end="")
+        if path := os.environ.get("GITHUB_OUTPUT"):
+            with open(path, "a") as file:
+                file.write(out)
+    else:
+        sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

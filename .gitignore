@@ -6,3 +6,9 @@ build/
 .impeccable/
 relay/target/
 relay/data/
+fastlane/.env
+fastlane/report.xml
+fastlane/.build-number
+vendor/bundle/
+.bundle/
+Package.resolved
