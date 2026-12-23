@@ -28,7 +28,8 @@ CREATE TABLE IF NOT EXISTS code (
     challenge TEXT NOT NULL, expires INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS device (
     id TEXT PRIMARY KEY, account TEXT NOT NULL REFERENCES account(id) ON DELETE CASCADE, name TEXT NOT NULL,
-    token TEXT NOT NULL UNIQUE, public_key TEXT, sealed_key TEXT, created INTEGER NOT NULL);
+    token TEXT NOT NULL UNIQUE, public_key TEXT, sealed_key TEXT, created INTEGER NOT NULL,
+    commitment TEXT, nonce TEXT, reveal TEXT);
 CREATE INDEX IF NOT EXISTS device_account ON device(account);
 CREATE TABLE IF NOT EXISTS object (
     account TEXT NOT NULL REFERENCES account(id) ON DELETE CASCADE, id TEXT NOT NULL,
@@ -49,6 +50,12 @@ impl Db {
         // The first version kept the content in this column. No object existed then.
         if connection.prepare("SELECT body FROM object").is_ok() {
             connection.execute_batch("ALTER TABLE object RENAME COLUMN body TO blob")?;
+        }
+        if connection.prepare("SELECT reveal FROM device").is_err() {
+            connection.execute_batch(
+                "ALTER TABLE device ADD COLUMN commitment TEXT; ALTER TABLE device ADD COLUMN nonce TEXT;
+                 ALTER TABLE device ADD COLUMN reveal TEXT;",
+            )?;
         }
         Ok(Db(Arc::new(Mutex::new(connection))))
     }

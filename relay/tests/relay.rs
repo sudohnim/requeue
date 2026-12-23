@@ -229,6 +229,10 @@ impl Mac<'_> {
         self.at(Method::PUT, &format!("/devices/{id}/key")).json(&body).send().await.unwrap().status()
     }
 
+    async fn pair(&self, id: &str, body: Value) -> StatusCode {
+        self.at(Method::PUT, &format!("/devices/{id}/pairing")).json(&body).send().await.unwrap().status()
+    }
+
     async fn put(&self, id: &str, body: &'static [u8]) -> StatusCode {
         self.at(Method::PUT, &format!("/objects/{id}")).body(body).send().await.unwrap().status()
     }
@@ -353,6 +357,34 @@ async fn only_an_approved_mac_reads_and_approves() {
     // A new public key needs a new approval.
     assert_eq!(two.offer("public three").await, StatusCode::NO_CONTENT);
     assert_eq!(two.status(Method::GET, "/changes").await, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn a_code_needs_a_commitment_then_a_nonce_then_the_secret() {
+    let world = World::new().await;
+    let (one, two) = (world.first("ana").await, world.mac("google", "ana").await);
+    let start = json!({ "commitment": "c" });
+    let nonce = json!({ "commitment": "c", "nonce": "n" });
+    let reveal = json!({ "commitment": "c", "reveal": "r" });
+    assert_eq!(one.pair(&two.id, start.clone()).await, StatusCode::NOT_FOUND, "the new Mac has no key yet");
+    two.offer("public two").await;
+    assert_eq!(two.pair(&two.id, start.clone()).await, StatusCode::FORBIDDEN);
+    assert_eq!(one.pair(&two.id, start.clone()).await, StatusCode::NO_CONTENT);
+    assert_eq!(one.pair(&two.id, reveal.clone()).await, StatusCode::NOT_FOUND, "the nonce comes first");
+    assert_eq!(one.pair(&two.id, nonce.clone()).await, StatusCode::FORBIDDEN);
+    assert_eq!(two.pair(&two.id, json!({ "commitment": "old", "nonce": "n" })).await, StatusCode::NOT_FOUND);
+    assert_eq!(two.pair(&two.id, nonce.clone()).await, StatusCode::NO_CONTENT);
+    assert_eq!(two.pair(&two.id, nonce).await, StatusCode::NOT_FOUND, "a nonce does not change");
+    assert_eq!(two.pair(&two.id, reveal.clone()).await, StatusCode::FORBIDDEN);
+    assert_eq!(one.pair(&two.id, reveal.clone()).await, StatusCode::NO_CONTENT);
+    assert_eq!(one.pair(&two.id, reveal).await, StatusCode::NOT_FOUND, "a secret does not change");
+    let seen = two.json("/devices").await.as_array().unwrap().iter().find(|d| d["id"] == two.id).unwrap().clone();
+    assert_eq!((&seen["commitment"], &seen["nonce"], &seen["reveal"]), (&json!("c"), &json!("n"), &json!("r")));
+    assert_eq!(one.pair(&two.id, json!({ "commitment": "d" })).await, StatusCode::NO_CONTENT);
+    assert_eq!(world.first("bo").await.pair(&two.id, start).await, StatusCode::NOT_FOUND);
+    two.offer("public three").await;
+    let list = two.json("/devices").await;
+    assert!(list.as_array().unwrap().iter().all(|d| d["commitment"].is_null() && d["nonce"].is_null()));
 }
 
 #[tokio::test]
@@ -484,9 +516,11 @@ async fn events_reach_only_the_account_and_end_at_the_sign_out() {
     let world = World::new().await;
     let (ana, bo) = (world.first("ana").await, world.first("bo").await);
     let mut stream = ana.at(Method::GET, "/events").send().await.unwrap().bytes_stream();
+    let wait = Duration::from_secs(5);
+    let hello = tokio::time::timeout(wait, stream.next()).await.unwrap().unwrap().unwrap();
+    assert_eq!(&hello[..], b": ready\n\n", "the stream starts at once");
     bo.put(B, b"other").await;
     ana.put(A, b"mine").await;
-    let wait = Duration::from_secs(5);
     let news = tokio::time::timeout(wait, stream.next()).await.unwrap().unwrap().unwrap();
     assert_eq!(&news[..], b"data: 1\n\n");
     ana.status(Method::DELETE, "/sessions/current").await;

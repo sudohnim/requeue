@@ -11,7 +11,7 @@ use axum::{
     response::{IntoResponse, Response, Sse, sse::Event},
     routing::{delete, get, put},
 };
-use futures_util::{Stream, StreamExt};
+use futures_util::{Stream, StreamExt, stream};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use tokio_stream::wrappers::BroadcastStream;
@@ -33,6 +33,7 @@ pub fn routes() -> Router<Shared> {
         .route("/devices/current/public-key", put(set_public_key))
         .route("/devices/{id}", delete(delete_device))
         .route("/devices/{id}/key", put(approve))
+        .route("/devices/{id}/pairing", put(pair))
         .route("/recovery", get(recovery).put(set_recovery))
         .route("/objects/{id}", get(object).put(put_object).delete(delete_object))
         .route("/changes", get(changes))
@@ -135,6 +136,9 @@ struct Listed {
     public_key: Option<String>,
     approved: bool,
     created: i64,
+    commitment: Option<String>,
+    nonce: Option<String>,
+    reveal: Option<String>,
     /// Only the Mac itself gets its sealed key.
     sealed_key: Option<String>,
 }
@@ -143,7 +147,8 @@ async fn devices(State(app): State<Shared>, me: Device) -> Result<Json<Vec<Liste
     app.db
         .run(move |db| {
             let mut statement = db.prepare(
-                "SELECT id, name, public_key, sealed_key, created FROM device WHERE account = ? ORDER BY created, id",
+                "SELECT id, name, public_key, sealed_key, created, commitment, nonce, reveal
+                 FROM device WHERE account = ? ORDER BY created, id",
             )?;
             let rows = statement.query_map([&me.account], |r| {
                 let (id, sealed): (String, Option<String>) = (r.get(0)?, r.get(3)?);
@@ -152,6 +157,9 @@ async fn devices(State(app): State<Shared>, me: Device) -> Result<Json<Vec<Liste
                     public_key: r.get(2)?,
                     approved: sealed.is_some(),
                     created: r.get(4)?,
+                    commitment: r.get(5)?,
+                    nonce: r.get(6)?,
+                    reveal: r.get(7)?,
                     sealed_key: sealed.filter(|_| id == me.id),
                     id,
                 })
@@ -172,7 +180,9 @@ async fn set_public_key(State(app): State<Shared>, me: Device, Json(new): Json<P
     app.db
         .run(move |db| {
             // A new public key makes the old sealed key useless.
-            let sql = "UPDATE device SET public_key = ?, sealed_key = NULL WHERE id = ?";
+            let sql =
+                "UPDATE device SET public_key = ?, sealed_key = NULL, commitment = NULL, nonce = NULL, reveal = NULL
+                       WHERE id = ?";
             Ok(db.execute(sql, params![new.public_key, me.id])?)
         })
         .await?;
@@ -235,6 +245,45 @@ async fn approve(
         .await?;
     tell(&app, account, 0);
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct Pairing {
+    commitment: String,
+    nonce: Option<String>,
+    reveal: Option<String>,
+}
+
+/// Two Macs agree on a code. An approved Mac commits to a secret, the new Mac answers with a nonce,
+/// and only then the approved Mac shows the secret. So a relay that swaps a key cannot choose the code.
+async fn pair(
+    State(app): State<Shared>,
+    me: Device,
+    Path(id): Path<String>,
+    Json(new): Json<Pairing>,
+) -> Result<StatusCode> {
+    small(&new.commitment)?;
+    let (sql, value) = match (new.nonce, new.reveal) {
+        (Some(nonce), None) if id == me.id => {
+            ("UPDATE device SET nonce = ?1 WHERE id = ?2 AND account = ?3 AND commitment = ?4 AND nonce IS NULL", nonce)
+        }
+        (None, Some(reveal)) if me.approved => (
+            "UPDATE device SET reveal = ?1 WHERE id = ?2 AND account = ?3 AND commitment = ?4
+             AND nonce IS NOT NULL AND reveal IS NULL",
+            reveal,
+        ),
+        (None, None) if me.approved => (
+            "UPDATE device SET commitment = ?1, nonce = NULL, reveal = NULL
+             WHERE id = ?2 AND account = ?3 AND ?4 = ?1 AND sealed_key IS NULL AND public_key IS NOT NULL",
+            new.commitment.clone(),
+        ),
+        _ => return Err(Error::NotApproved),
+    };
+    small(&value)?;
+    let account = me.account.clone();
+    let count = app.db.run(move |db| Ok(db.execute(sql, params![value, id, me.account, new.commitment])?)).await?;
+    tell(&app, account, 0);
+    if count == 0 { Err(Error::NotFound) } else { Ok(StatusCode::NO_CONTENT) }
 }
 
 #[derive(Deserialize)]
@@ -443,5 +492,7 @@ async fn events(
         })
         .take_while(|seq| std::future::ready(seq.is_some()))
         .map(|seq| Ok(Event::default().data(seq.unwrap_or(0).to_string())));
-    Sse::new(news).keep_alive(Default::default())
+    // URLSession gives the stream to the app only after the first bytes.
+    let hello = stream::once(std::future::ready(Ok(Event::default().comment("ready"))));
+    Sse::new(hello.chain(news)).keep_alive(Default::default())
 }
