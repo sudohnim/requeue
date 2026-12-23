@@ -32,17 +32,18 @@ const GUEST_LIMIT: u32 = 60;
 pub struct Config {
     pub url: String,
     pub folder: PathBuf,
-    pub google: Option<signin::Provider>,
-    pub apple: Option<signin::Provider>,
+    pub google: Option<signin::Google>,
+    pub apple: signin::Issuer,
     pub r2: Option<R2>,
 }
 
 pub struct App {
     pub db: Db,
     pub files: Files,
+    folder: PathBuf,
     pub url: String,
-    pub google: Option<signin::Provider>,
-    pub apple: Option<signin::Provider>,
+    pub google: Option<signin::Google>,
+    pub apple: signin::Issuer,
     pub http: reqwest::Client,
     /// Tells open event streams about a change: the account and its newest number.
     pub news: broadcast::Sender<(String, i64)>,
@@ -60,6 +61,7 @@ impl App {
         Ok(Shared::new(App {
             files: Files::new(config.r2, config.folder.join("blobs"), http.clone())?,
             db: Db::open(&config.folder)?,
+            folder: config.folder,
             url: config.url,
             google: config.google,
             apple: config.apple,
@@ -83,6 +85,15 @@ impl App {
             self.db.run(move |db| Ok(db.execute("DELETE FROM garbage WHERE blob = ?", [blob])?)).await?;
         }
         Ok(())
+    }
+
+    /// Keeps one copy of the database for each day of the week.
+    pub async fn backup(&self) -> Result<()> {
+        let copy = self.folder.join("backup.db");
+        self.db.copy(copy.clone()).await?;
+        let body = tokio::fs::read(&copy).await?;
+        tokio::fs::remove_file(&copy).await?;
+        self.files.put(&format!("backup-{}.db", db::now() / 86400 % 7), body.into()).await
     }
 
     fn allows(&self, address: IpAddr) -> bool {

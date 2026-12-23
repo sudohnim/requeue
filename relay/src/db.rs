@@ -1,5 +1,5 @@
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -72,6 +72,19 @@ impl Db {
             let value = work(&transaction)?;
             transaction.commit()?;
             Ok(value)
+        })
+        .await?
+    }
+
+    /// Writes a complete copy of the database to a new file.
+    pub async fn copy(&self, to: PathBuf) -> Result<()> {
+        let db = self.0.clone();
+        tokio::task::spawn_blocking(move || {
+            // A stopped backup can leave its file behind.
+            let _ = std::fs::remove_file(&to);
+            let connection = db.lock().map_err(|_| Error::Internal("the database lock broke".into()))?;
+            connection.execute("VACUUM INTO ?", [to.to_string_lossy()])?;
+            Ok(())
         })
         .await?
     }

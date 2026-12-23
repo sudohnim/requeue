@@ -28,6 +28,7 @@ pub fn routes() -> Router<Shared> {
     Router::new()
         .route("/health", get(health))
         .route("/account", get(account).delete(delete_account))
+        .route("/account/key", put(replace_key))
         .route("/sessions/current", delete(sign_out))
         .route("/devices", get(devices))
         .route("/devices/current/public-key", put(set_public_key))
@@ -85,7 +86,7 @@ async fn health(State(app): State<Shared>) -> Result<Json<serde_json::Value>> {
     app.db.run(|db| Ok(db.query_row("SELECT 1", [], |_| Ok(()))?)).await?;
     Ok(Json(serde_json::json!({
         "status": "ok", "version": env!("CARGO_PKG_VERSION"),
-        "storage": app.files.name(), "google": app.google.is_some(), "apple": app.apple.is_some(),
+        "storage": app.files.name(), "google": app.google.is_some(),
     })))
 }
 
@@ -114,13 +115,40 @@ async fn delete_account(State(app): State<Shared>, me: Device) -> Result<StatusC
     let account = me.account.clone();
     app.db
         .run(move |db| {
-            let sql =
-                "INSERT OR REPLACE INTO garbage SELECT blob, ? FROM object WHERE account = ? AND blob IS NOT NULL";
-            db.execute(sql, params![now(), account])?;
+            discard_all(db, &account)?;
             Ok(db.execute("DELETE FROM account WHERE id = ?", [account])?)
         })
         .await?;
     tell(&app, me.account, 0);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct NewKey {
+    remove: String,
+}
+
+/// Removes a Mac, and all that its key can open. The other Macs need a new approval.
+/// A second call does no harm, so a Mac that lost the answer can ask again.
+async fn replace_key(State(app): State<Shared>, Approved(me): Approved, Json(new): Json<NewKey>) -> Result<StatusCode> {
+    if new.remove == me.id {
+        return Err(Error::Bad("a Mac cannot remove itself"));
+    }
+    let account = me.account.clone();
+    app.db
+        .run(move |db| {
+            discard_all(db, &me.account)?;
+            db.execute("DELETE FROM object WHERE account = ?", [&me.account])?;
+            db.execute("DELETE FROM device WHERE id = ? AND account = ?", [&new.remove, &me.account])?;
+            db.execute(
+                "UPDATE device SET sealed_key = NULL, commitment = NULL, nonce = NULL, reveal = NULL
+                 WHERE account = ? AND id <> ?",
+                [&me.account, &me.id],
+            )?;
+            Ok(db.execute("UPDATE account SET recovery = NULL, proof = NULL WHERE id = ?", [&me.account])?)
+        })
+        .await?;
+    tell(&app, account, 0);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -342,6 +370,12 @@ fn discard(db: &Connection, blob: Option<String>) -> Result<()> {
     if let Some(blob) = blob {
         db.execute("INSERT OR REPLACE INTO garbage VALUES (?, ?)", params![blob, now() + READ_SECONDS])?;
     }
+    Ok(())
+}
+
+fn discard_all(db: &Connection, account: &str) -> Result<()> {
+    let sql = "INSERT OR REPLACE INTO garbage SELECT blob, ? FROM object WHERE account = ? AND blob IS NOT NULL";
+    db.execute(sql, params![now(), account])?;
     Ok(())
 }
 

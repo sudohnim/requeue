@@ -11,7 +11,10 @@ use axum::{Form, Json, Router, extract::State, routing::get};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use futures_util::StreamExt;
 use jsonwebtoken::{Algorithm, EncodingKey, Header, jwk::Jwk};
-use requeue_relay::{App, Config, R2, Shared, router, signin::Provider};
+use requeue_relay::{
+    App, Config, R2, Shared, router,
+    signin::{Google, Issuer},
+};
 use reqwest::{Client, Method, RequestBuilder, Response, StatusCode, redirect::Policy};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -39,11 +42,15 @@ async fn keys(State(fake): State<Arc<Fake>>) -> Json<Value> {
 
 async fn token(State(fake): State<Arc<Fake>>, Form(form): Form<Value>) -> Json<Value> {
     *fake.form.lock().unwrap() = form;
+    Json(json!({ "id_token": sign(&fake) }))
+}
+
+fn sign(fake: &Fake) -> String {
     let mut header = Header::new(Algorithm::RS256);
     header.kid = Some("one".into());
     let key = EncodingKey::from_rsa_pem(&fake.pem).unwrap();
     let claims = fake.claims.lock().unwrap().clone();
-    Json(json!({ "id_token": jsonwebtoken::encode(&header, &claims, &key).unwrap() }))
+    jsonwebtoken::encode(&header, &claims, &key).unwrap()
 }
 
 type Bucket = Arc<Mutex<HashMap<String, axum::body::Bytes>>>;
@@ -119,11 +126,12 @@ impl World {
                 .with_state(fake.clone()),
         )
         .await;
-        let ec = openssl("genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256");
-        let point = |mut p: Provider| {
-            (p.keys, p.token) = (format!("{provider}/keys"), format!("{provider}/token"));
-            p
-        };
+        let mut google = Google::new("google-client".into(), "google-secret".into());
+        google.token = format!("{provider}/token");
+        let mut apple = Issuer::apple("apple-client".into());
+        for issuer in [&mut google.issuer, &mut apple] {
+            issuer.keys = format!("{provider}/keys");
+        }
         let folder = TempDir::new().unwrap();
         let app = App::new(Config {
             url: "https://relay.test".into(),
@@ -134,13 +142,8 @@ impl World {
                 secret: "key-secret".into(),
             }),
             folder: folder.path().into(),
-            google: Some(point(Provider::google("google-client".into(), "google-secret".into()))),
-            apple: Some(point(Provider::apple(
-                "apple-client".into(),
-                "team".into(),
-                "key".into(),
-                String::from_utf8(ec).unwrap(),
-            ))),
+            google: Some(google),
+            apple,
         })
         .unwrap();
         let http = Client::builder().redirect(Policy::none()).build().unwrap();
@@ -151,28 +154,32 @@ impl World {
         self.http.request(method, format!("{}{path}", self.url))
     }
 
-    /// Opens the login and prepares the token that the provider returns.
-    async fn login(&self, provider: &str, subject: &str, verifier: &str) -> Url {
-        let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier));
-        let answer = self.at(Method::GET, &format!("/login/{provider}?challenge={challenge}")).send().await.unwrap();
-        assert_eq!(answer.status(), StatusCode::SEE_OTHER);
-        let to = Url::parse(answer.headers()["location"].to_str().unwrap()).unwrap();
+    fn claim(&self, provider: &str, subject: &str, nonce: String) {
         let issuer = if provider == "apple" { "https://appleid.apple.com" } else { "https://accounts.google.com" };
         *self.fake.claims.lock().unwrap() = json!({
             "iss": issuer, "aud": format!("{provider}-client"), "sub": subject, "exp": soon(),
-            "email": format!("{subject}@example.com"), "nonce": part(&to, "nonce"),
+            "email": format!("{subject}@example.com"), "nonce": nonce,
         });
+    }
+
+    /// Opens the login and prepares the token that Google returns.
+    async fn login(&self, subject: &str, verifier: &str) -> Url {
+        let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier));
+        let answer = self.at(Method::GET, &format!("/login/google?challenge={challenge}")).send().await.unwrap();
+        assert_eq!(answer.status(), StatusCode::SEE_OTHER);
+        let to = Url::parse(answer.headers()["location"].to_str().unwrap()).unwrap();
+        self.claim("google", subject, part(&to, "nonce"));
         to
     }
 
-    async fn callback(&self, provider: &str, to: &Url) -> Response {
-        let state = part(to, "state");
-        if provider == "apple" {
-            self.at(Method::POST, "/callback/apple").form(&[("state", state.as_str()), ("code", "abc")]).send().await
-        } else {
-            self.at(Method::GET, &format!("/callback/{provider}?state={state}&code=abc")).send().await
-        }
-        .unwrap()
+    async fn callback(&self, to: &Url) -> Response {
+        self.at(Method::GET, &format!("/callback/google?state={}&code=abc", part(to, "state"))).send().await.unwrap()
+    }
+
+    /// Sends the token that macOS gives to the app.
+    async fn apple(&self, nonce: &str) -> Response {
+        let body = json!({ "token": sign(&self.fake), "nonce": nonce, "device": "Test Mac" });
+        self.at(Method::POST, "/sessions/apple").json(&body).send().await.unwrap()
     }
 
     async fn session(&self, code: &str, verifier: &str) -> Response {
@@ -181,9 +188,14 @@ impl World {
     }
 
     async fn mac(&self, provider: &str, subject: &str) -> Mac<'_> {
-        let to = self.login(provider, subject, "verifier").await;
-        let code = code_in(self.callback(provider, &to).await).await;
-        let answer = self.session(&code, "verifier").await;
+        let answer = if provider == "apple" {
+            self.claim("apple", subject, hex::encode(Sha256::digest("raw")));
+            self.apple("raw").await
+        } else {
+            let to = self.login(subject, "verifier").await;
+            let code = code_in(self.callback(&to).await).await;
+            self.session(&code, "verifier").await
+        };
         assert_eq!(answer.status(), StatusCode::OK);
         let body: Value = answer.json().await.unwrap();
         assert_eq!(body["email"], format!("{subject}@example.com"));
@@ -244,7 +256,7 @@ const B: &str = "0b7e7c1e-5f0b-4c57-9d0f-3a4d7e1f0002";
 #[tokio::test]
 async fn google_signs_in_with_pkce_and_identity_only() {
     let world = World::new().await;
-    let to = world.login("google", "ana", "verifier").await;
+    let to = world.login("ana", "verifier").await;
     assert_eq!(part(&to, "scope"), "openid email");
     assert_eq!(part(&to, "redirect_uri"), "https://relay.test/callback/google");
     let mac = world.mac("google", "ana").await;
@@ -257,14 +269,18 @@ async fn google_signs_in_with_pkce_and_identity_only() {
 }
 
 #[tokio::test]
-async fn apple_signs_in_with_a_form_and_a_signed_secret() {
+async fn apple_signs_in_with_the_token_of_the_mac() {
     let world = World::new().await;
-    let to = world.login("apple", "bo", "verifier").await;
-    assert_eq!(part(&to, "response_mode"), "form_post");
     world.mac("apple", "bo").await;
-    let form = world.fake.form.lock().unwrap().clone();
-    let header = jsonwebtoken::decode_header(form["client_secret"].as_str().unwrap()).unwrap();
-    assert_eq!((header.alg, header.kid.as_deref()), (Algorithm::ES256, Some("key")));
+    assert_eq!(world.apple("another").await.status(), StatusCode::BAD_REQUEST);
+    for (claim, value) in [("aud", json!("another-app")), ("iss", json!("https://evil.example")), ("exp", json!(1))] {
+        world.claim("apple", "bo", hex::encode(Sha256::digest("raw")));
+        world.fake.claims.lock().unwrap()[claim] = value;
+        assert_eq!(world.apple("raw").await.status(), StatusCode::BAD_REQUEST, "{claim}");
+    }
+    let body = json!({ "token": "not a token", "nonce": "raw", "device": "Test Mac" });
+    let answer = world.at(Method::POST, "/sessions/apple").json(&body).send().await.unwrap();
+    assert_eq!(answer.status(), StatusCode::BAD_REQUEST);
 }
 
 #[tokio::test]
@@ -285,9 +301,9 @@ async fn a_token_with_one_wrong_claim_does_not_sign_in() {
         ("iss", json!("https://evil.example")),
         ("exp", json!(1_000_000)),
     ] {
-        let to = world.login("google", "ana", "verifier").await;
+        let to = world.login("ana", "verifier").await;
         world.fake.claims.lock().unwrap()[claim] = value;
-        let page = world.callback("google", &to).await;
+        let page = world.callback(&to).await;
         assert_eq!(page.status(), StatusCode::BAD_REQUEST, "{claim}");
         assert!(!page.text().await.unwrap().contains("code="), "{claim}");
     }
@@ -296,14 +312,11 @@ async fn a_token_with_one_wrong_claim_does_not_sign_in() {
 #[tokio::test]
 async fn a_state_and_a_code_work_once_and_only_with_the_verifier() {
     let world = World::new().await;
-    let to = world.login("google", "ana", "verifier").await;
-    let code = code_in(world.callback("google", &to).await).await;
-    assert_eq!(world.callback("google", &to).await.status(), StatusCode::BAD_REQUEST);
+    let to = world.login("ana", "verifier").await;
+    let code = code_in(world.callback(&to).await).await;
+    assert_eq!(world.callback(&to).await.status(), StatusCode::BAD_REQUEST);
     assert_eq!(world.session(&code, "wrong").await.status(), StatusCode::BAD_REQUEST);
     assert_eq!(world.session(&code, "verifier").await.status(), StatusCode::BAD_REQUEST);
-    // A state of one provider does not work for the other.
-    let to = world.login("google", "ana", "verifier").await;
-    assert_eq!(world.callback("apple", &to).await.status(), StatusCode::BAD_REQUEST);
 }
 
 #[tokio::test]
@@ -311,7 +324,6 @@ async fn bad_logins_are_refused() {
     let world = World::new().await;
     let status = async |path: &str| world.at(Method::GET, path).send().await.unwrap().status();
     assert_eq!(status("/login/google?challenge=short").await, StatusCode::BAD_REQUEST);
-    assert_eq!(status("/login/github?challenge=x").await, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(status("/callback/google").await, StatusCode::BAD_REQUEST);
     assert_eq!(status("/account").await, StatusCode::UNAUTHORIZED);
     let wrong = world.at(Method::GET, "/account").bearer_auth("wrong").send().await.unwrap();
@@ -433,6 +445,54 @@ async fn objects(world: World) {
     assert_eq!(mac.put(A, b"").await, StatusCode::BAD_REQUEST);
 }
 
+#[tokio::test]
+async fn a_new_key_ends_all_that_the_old_one_opens() {
+    let world = World::start(true).await;
+    let (one, two, three) =
+        (world.first("ana").await, world.mac("google", "ana").await, world.mac("google", "ana").await);
+    for mac in [&two, &three] {
+        mac.offer("public").await;
+        assert_eq!(one.approve(&mac.id, json!({ "sealed_key": "k" })).await, StatusCode::NO_CONTENT);
+    }
+    one.put(A, b"old").await;
+    let recovery = json!({ "sealed": "s", "proof": "p" });
+    one.at(Method::PUT, "/recovery").json(&recovery).send().await.unwrap();
+    let replace = async |mac: &Mac<'_>, id: &str| {
+        mac.at(Method::PUT, "/account/key").json(&json!({ "remove": id })).send().await.unwrap().status()
+    };
+    assert_eq!(replace(&one, &one.id).await, StatusCode::BAD_REQUEST);
+    for _ in 0..2 {
+        assert_eq!(replace(&one, &two.id).await, StatusCode::NO_CONTENT, "a second call does no harm");
+    }
+    assert_eq!(two.status(Method::GET, "/account").await, StatusCode::UNAUTHORIZED);
+    assert_eq!(three.status(Method::GET, "/changes").await, StatusCode::FORBIDDEN);
+    assert_eq!(replace(&three, &one.id).await, StatusCode::FORBIDDEN);
+    assert_eq!(three.approve(&three.id, json!({ "sealed_key": "k", "proof": "p" })).await, StatusCode::FORBIDDEN);
+    assert_eq!(one.status(Method::GET, "/recovery").await, StatusCode::NOT_FOUND);
+    assert_eq!(one.json("/changes").await, json!([]));
+    sweep(&world).await;
+    assert!(world.bucket.lock().unwrap().is_empty());
+    assert_eq!(one.put(A, b"new").await, StatusCode::OK);
+    assert_eq!(one.json("/changes?after=1").await[0]["seq"], 2, "the numbers go on");
+    assert_eq!(world.first("bo").await.json("/changes").await, json!([]));
+}
+
+#[tokio::test]
+async fn a_backup_holds_the_accounts() {
+    let world = World::start(true).await;
+    world.first("ana").await;
+    world.app.backup().await.unwrap();
+    world.app.backup().await.unwrap();
+    let copies: Vec<_> = world.bucket.lock().unwrap().iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+    assert_eq!(copies.len(), 1, "one file for each day");
+    assert!(copies[0].0.starts_with("/items/backup-"));
+    let folder = TempDir::new().unwrap();
+    std::fs::write(folder.path().join("relay.db"), &copies[0].1).unwrap();
+    let count = "SELECT COUNT(*) FROM device WHERE sealed_key IS NOT NULL";
+    let db = requeue_relay::Db::open(folder.path()).unwrap();
+    assert_eq!(db.run(move |db| Ok(db.query_row(count, [], |r| r.get::<_, i64>(0))?)).await.unwrap(), 1);
+}
+
 /// Makes all garbage old enough, then deletes it.
 async fn sweep(world: &World) {
     world.app.db.run(|db| Ok(db.execute("UPDATE garbage SET after = 0", [])?)).await.unwrap();
@@ -506,8 +566,8 @@ async fn an_account_has_ten_macs_at_most() {
     for _ in 0..10 {
         world.mac("google", "ana").await;
     }
-    let to = world.login("google", "ana", "verifier").await;
-    let code = code_in(world.callback("google", &to).await).await;
+    let to = world.login("ana", "verifier").await;
+    let code = code_in(world.callback(&to).await).await;
     assert_eq!(world.session(&code, "verifier").await.status(), StatusCode::INSUFFICIENT_STORAGE);
 }
 
