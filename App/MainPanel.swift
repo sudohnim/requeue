@@ -9,15 +9,28 @@ private final class KeyPanel: NSPanel {
     }
 }
 
-/// The main panel: the clipboard history and the settings. It slides up from the bottom edge and never activates the app.
+/// The pages that the main panel shows in place of the history.
+enum Page: String {
+    case settings = "Settings"
+    case login = "Sign In"
+
+    init?(name: String) {
+        guard let page = ["settings": Page.settings, "login": .login][name] else { return nil }
+        self = page
+    }
+}
+
+/// The main panel: the clipboard history and its pages. It slides up from the bottom edge and never activates the app.
 final class MainPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollectionViewDataSource, NSCollectionViewDelegate {
-    private static let height: CGFloat = 284
+    private static let header: CGFloat = 48
+    private static let bottom: CGFloat = 16
     private static let inset: CGFloat = 12
     private static let page = 100
 
     private let store: Store
     private let capture: () -> Void
-    private let settings: () -> SettingsView
+    private let guide: () -> Void
+    private let make: (Page) -> NSView
     private let panel: KeyPanel
     private let perch: NSPanel
     private let mascot = Peek()
@@ -25,8 +38,12 @@ final class MainPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollec
     private let find = NSStackView()
     private let search = NSTextField()
     private var back: PillButton!
-    private let heading = NSTextField(labelWithString: "Settings")
-    private var options: SettingsView?
+    private var help: PillButton!
+    private var quit: PillButton!
+    private let heading = NSTextField(labelWithString: "")
+    private var trail: [Page] = []
+    private var content: NSView?
+    private var screen = NSRect.zero
     private var gear: PillButton!
     private var scan: PillButton!
     private let tabs = NSStackView()
@@ -48,12 +65,13 @@ final class MainPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollec
     private var naming: NSTextField?
     private let thumbnails = NSCache<NSString, NSImage>()
 
-    init(store: Store, capture: @escaping () -> Void, settings: @escaping () -> SettingsView) {
+    init(store: Store, capture: @escaping () -> Void, guide: @escaping () -> Void, pages: @escaping (Page) -> NSView) {
         self.store = store
         self.capture = capture
-        self.settings = settings
+        self.guide = guide
+        make = pages
         panel = KeyPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 1200, height: Self.height),
+            contentRect: NSRect(x: 0, y: 0, width: 1200, height: 272),
             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         perch = NSPanel(
             contentRect: NSRect(origin: .zero, size: Peek.size), styleMask: [.borderless, .nonactivatingPanel],
@@ -119,7 +137,7 @@ final class MainPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollec
         find.spacing = 9
 
         back = PillButton("Clipboard", image: Theme.symbol("chevron.left", 12, .medium)) { [weak self] _ in
-            self?.toggleSettings()
+            self?.goBack()
         }
         heading.font = .systemFont(ofSize: 13, weight: .semibold)
 
@@ -135,16 +153,18 @@ final class MainPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollec
             self?.close { self?.capture() }
         }
         gear = PillButton("Settings", image: Theme.symbol("gearshape", 15), icon: NSSize(width: 34, height: 34)) {
-            [weak self] _ in self?.toggleSettings()
+            [weak self] _ in self?.trail.last == .settings ? self?.goBack() : self?.show(.settings)
         }
         gear.toolTip = "Settings (⌘,)"
-        tools.setViews([folder, scan, gear], in: .trailing)
+        quit = PillButton("Quit") { _ in System.quit() }
+        help = PillButton("Welcome Guide") { [weak self] _ in self?.close { self?.guide() } }
+        tools.setViews([folder, scan, help, quit, gear], in: .trailing)
 
         let layout = NSCollectionViewFlowLayout()
         layout.scrollDirection = .horizontal
         layout.itemSize = NSSize(width: CardView.size.width, height: CardView.size.height)
         layout.minimumLineSpacing = 8
-        layout.sectionInset = NSEdgeInsets(top: 4, left: 19, bottom: 16, right: 19)
+        layout.sectionInset = NSEdgeInsets(top: 4, left: 19, bottom: Self.bottom, right: 19)
         cards.collectionViewLayout = layout
         cards.dataSource = self
         cards.delegate = self
@@ -186,10 +206,10 @@ final class MainPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollec
             tabs.trailingAnchor.constraint(lessThanOrEqualTo: tools.leadingAnchor, constant: -16),
             tools.trailingAnchor.constraint(equalTo: glass.trailingAnchor, constant: -16),
             tools.centerYAnchor.constraint(equalTo: glass.topAnchor, constant: 28),
-            scroll.topAnchor.constraint(equalTo: glass.topAnchor, constant: 56),
+            scroll.topAnchor.constraint(equalTo: glass.topAnchor, constant: Self.header - 4),
             scroll.leadingAnchor.constraint(equalTo: glass.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: glass.trailingAnchor),
-            scroll.bottomAnchor.constraint(equalTo: glass.bottomAnchor),
+            scroll.heightAnchor.constraint(equalToConstant: 4 + CardView.size.height + Self.bottom),
             empty.centerXAnchor.constraint(equalTo: glass.centerXAnchor),
             empty.centerYAnchor.constraint(equalTo: scroll.centerYAnchor, constant: -10),
         ])
@@ -201,28 +221,27 @@ final class MainPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollec
         panel.isVisible && !closing ? close() : open()
     }
 
-    func open(settings: Bool = false) {
+    func open(_ page: Page? = nil) {
         let start = ContinuousClock.now
         let mouse = System.mouse()
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? .main else { return }
         closing = false
+        self.screen = screen.frame
         search.stringValue = ""
         filter = .all
         index = 0
-        endSettings()
+        endPages()
         reloadTabs()
         reload()
-        let rest = NSRect(
-            x: screen.frame.minX + Self.inset, y: screen.frame.minY + Self.inset,
-            width: screen.frame.width - Self.inset * 2, height: Self.height)
+        if let page { show(page) }
+        let rest = self.rest
         let still = System.reducesMotion()
         panel.setFrame(still ? rest : rest.offsetBy(dx: 0, dy: -60), display: false)
         panel.alphaValue = 0
         glass.layoutSubtreeIfNeeded()
         scroll.contentView.scroll(to: .zero)
         panel.makeKeyAndOrderFront(nil)
-        focusSearch()
-        if settings { openSettings() }
+        if page == nil { focusSearch() }
         panel.displayIfNeeded()
         NSAnimationContext.runAnimationGroup {
             $0.duration = 0.22
@@ -234,9 +253,7 @@ final class MainPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollec
             perch.orderFrontRegardless()
             mascot.crawl(rest.width - 48)
         }
-        perch.setFrame(
-            NSRect(x: rest.minX + 24, y: rest.maxY - Peek.grip, width: rest.width - 48, height: Peek.size.height),
-            display: false)
+        perch.setFrame(ledge(rest), display: false)
         if Preferences.home != nil { fputs("main panel open: \(ContinuousClock.now - start)\n", stderr) }
     }
 
@@ -251,57 +268,84 @@ final class MainPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollec
         cards.reloadData()
         thumbnails.removeAllObjects()
         endNaming()
-        endSettings()
+        endPages()
         trimMemory()
         next?()
     }
 
     func windowDidResignKey(_ notification: Notification) { close() }
 
-    // MARK: Settings
+    // MARK: Pages
 
-    private func toggleSettings() {
-        guard options != nil else { return openSettings() }
-        endSettings()
+    private var rest: NSRect {
+        let height = Self.header + (content?.fittingSize.height ?? CardView.size.height) + Self.bottom
+        return NSRect(
+            x: screen.minX + Self.inset, y: screen.minY + Self.inset, width: screen.width - Self.inset * 2, height: height)
+    }
+
+    /// The place of the octopus, on the top edge of the panel.
+    private func ledge(_ panel: NSRect) -> NSRect {
+        NSRect(x: panel.minX + 24, y: panel.maxY - Peek.grip, width: panel.width - 48, height: Peek.size.height)
+    }
+
+    func show(_ page: Page) {
+        endNaming()
+        trail.append(page)
+        arrange()
+    }
+
+    private func goBack() {
+        trail.removeLast()
+        arrange()
+        guard trail.isEmpty else { return }
         reload()
         focusSearch()
     }
 
-    private func openSettings() {
-        endNaming()
-        let view = settings()
-        view.recording = { [weak self] in self?.back.keyEquivalent = $0 ? "" : "\u{1b}" }
-        options = view
-        arrange()
-        glass.addSubview(view)
-        NSLayoutConstraint.activate([
-            view.centerXAnchor.constraint(equalTo: glass.centerXAnchor),
-            view.widthAnchor.constraint(lessThanOrEqualTo: glass.widthAnchor, constant: -38),
-            view.centerYAnchor.constraint(equalTo: scroll.centerYAnchor, constant: -6),
-        ])
-    }
-
-    private func endSettings() {
-        // This ends a shortcut recording.
-        panel.makeFirstResponder(nil)
-        options?.removeFromSuperview()
-        options = nil
+    private func endPages() {
+        trail = []
         arrange()
     }
 
     private func arrange() {
-        let on = options != nil
+        // This ends a shortcut recording.
+        panel.makeFirstResponder(nil)
+        content?.removeFromSuperview()
+        content = trail.last.map(make)
+        let page = trail.last, on = page != nil
         for view in [find, tabs, scroll, scan, folder] as [NSView] { view.isHidden = on }
-        for view in [back, heading] as [NSView] { view.isHidden = !on }
-        if on { empty.isHidden = true }
+        heading.isHidden = !on
+        back.isHidden = !on
+        gear.isHidden = on && page != .settings
+        for button in [help!, quit!] { button.isHidden = page != .settings }
         gear.selected = on
+        heading.stringValue = page?.rawValue ?? ""
+        back.label = trail.dropLast().last.map(\.rawValue) ?? "Clipboard"
         back.keyEquivalent = on ? "\u{1b}" : ""
+        if let view = content {
+            empty.isHidden = true
+            (view as? SettingsView)?.recording = { [weak self] in self?.back.keyEquivalent = $0 ? "" : "\u{1b}" }
+            view.translatesAutoresizingMaskIntoConstraints = false
+            glass.addSubview(view)
+            NSLayoutConstraint.activate([
+                view.centerXAnchor.constraint(equalTo: glass.centerXAnchor),
+                view.widthAnchor.constraint(lessThanOrEqualTo: glass.widthAnchor, constant: -38),
+                view.topAnchor.constraint(equalTo: glass.topAnchor, constant: Self.header),
+            ])
+        }
+        guard panel.isVisible, !closing, panel.frame.size != rest.size else { return }
+        NSAnimationContext.runAnimationGroup {
+            $0.duration = System.reducesMotion() ? 0 : 0.18
+            $0.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1)
+            panel.animator().setFrame(rest, display: true)
+            perch.animator().setFrame(ledge(rest), display: true)
+        }
     }
 
     // MARK: Data
 
     @objc private func storeChanged() {
-        guard panel.isVisible, options == nil else { return }
+        guard panel.isVisible, trail.isEmpty else { return }
         let uuid = current?.uuid
         reloadTabs()
         reload()
@@ -537,10 +581,10 @@ final class MainPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollec
             return false
         }
         if event.charactersIgnoringModifiers == "," {
-            toggleSettings()
+            gear.performClick(nil)
             return true
         }
-        guard options == nil else { return false }
+        guard trail.isEmpty else { return false }
         switch event.charactersIgnoringModifiers {
         // People who press the usual pin shortcut also get here.
         case "g", "p": chooseGroup()

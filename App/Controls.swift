@@ -11,7 +11,7 @@ final class PillButton: NSButton {
     var tint: NSColor = Theme.ink { didSet { restyle() } }
     private let radius: CGFloat
     private let fixed: NSSize?
-    let label: String
+    var label: String { didSet { restyle() } }
     private var hovering = false { didSet { needsDisplay = true } }
     private let act: (PillButton) -> Void
     /// Called when the pointer enters or leaves. It replaces the slow system tooltip.

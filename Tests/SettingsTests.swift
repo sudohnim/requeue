@@ -8,7 +8,7 @@ import Testing
 extension AppTests {
     private func openSettings() throws -> PanelDriver {
         let driver = PanelDriver(store)
-        driver.main.open(settings: true)
+        driver.main.open(.settings)
         return driver
     }
 
@@ -17,7 +17,7 @@ extension AppTests {
         let s = try openPanel("two")
         s.type("tw")
         #expect(s.command(","))
-        #expect(s.texts.contains("Settings") && s.buttons.map(\.label) == ["Clipboard", "Settings"])
+        #expect(s.texts.contains("Settings") && s.buttons.map(\.label) == ["Clipboard", "Welcome Guide", "Quit", "Settings"])
         #expect(!s.command("g") && menus.isEmpty)
         try store.add(.text("three", app: ""))
         #expect(s.panel!.performKeyEquivalent(with: key("\u{1b}", kVK_Escape)))
@@ -89,7 +89,7 @@ extension AppTests {
         s.control("None…").performClick(nil)
         #expect(Preferences.ignoredApps.count == 1)
         Preferences.ignoredApps = ["com.apple.finder", "com.example.missing"]
-        s.main.open(settings: true)
+        s.main.open(.settings)
         choice = nil
         s.control("2 apps…").performClick(nil)
         #expect(menus.last!.contains("Finder"))
@@ -117,11 +117,11 @@ extension AppTests {
         let s = try openSettings()
         s.control("Allow Pasting…").performClick(nil)
         System.canPaste = { true }
-        s.main.open(settings: true)
+        s.main.open(.settings)
         s.control("Allow Screen Reading…").performClick(nil)
         #expect(asked.prefix(2) == ["paste", "capture"])
         System.canCapture = { true }
-        s.main.open(settings: true)
+        s.main.open(.settings)
         #expect(s.texts.contains("Allowed"))
     }
 }

@@ -2,7 +2,7 @@ import AppKit
 import RequeueCore
 
 /// A button that shows a shortcut and records a new one.
-private final class ShortcutButton: NSButton {
+final class ShortcutButton: NSButton {
     var recording: ((Bool) -> Void)?
     private var shortcut: Shortcut
     private let save: (Shortcut) -> Void
@@ -106,7 +106,7 @@ private final class RowGroup: NSView {
             titles.append(title)
             title.setContentCompressionResistancePriority(.required, for: .horizontal)
             let row = NSStackView(views: [title, NSView(), control])
-            row.heightAnchor.constraint(equalToConstant: 56).isActive = true
+            row.heightAnchor.constraint(equalToConstant: 48).isActive = true
             if n > 0 {
                 let line = NSBox()
                 line.boxType = .custom
@@ -133,15 +133,15 @@ private final class RowGroup: NSView {
 
 /// The settings in the main panel. Each open makes a new view, so that it shows the current state.
 final class SettingsView: NSStackView {
+    /// The panel listens, because Esc then ends the recording only.
     var recording: ((Bool) -> Void)?
     private let store: Store
     private let delete = NSStackView()
     private var question: NSTextField?
 
-    init(store: Store, saves: Bool, setSaves: @escaping (Bool) -> Void, recorder: @escaping (Bool) -> Void) {
+    init(store: Store, saves: Bool, setSaves: @escaping (Bool) -> Void, recorder: @escaping (Bool) -> Void, signIn: @escaping () -> Void) {
         self.store = store
         super.init(frame: .zero)
-        translatesAutoresizingMaskIntoConstraints = false
         spacing = 12
 
         let open = ShortcutButton("Open Requeue", Preferences.openShortcut) { Preferences.openShortcut = $0 }
@@ -172,7 +172,7 @@ final class SettingsView: NSStackView {
             RowGroup([("Delete items after", keep), ("Ignored apps", ignored), ("Delete all items", delete)]),
             RowGroup([
                 ("Save new copies", Switch("Save new copies", on: saves, act: setSaves)), ("Permissions", access()),
-                ("Quit Requeue", BlockButton("Quit") { _ in System.quit() }),
+                ("Sync", account(signIn)),
             ]),
         ]
         question = columns[1].titles[2]
@@ -185,6 +185,22 @@ final class SettingsView: NSStackView {
     }
 
     required init?(coder: NSCoder) { nil }
+
+    private func account(_ signIn: @escaping () -> Void) -> NSView {
+        guard let name = Preferences.account else { return BlockButton("Sign In…") { _ in signIn() } }
+        let label = NSTextField(labelWithString: name)
+        label.textColor = Theme.mute
+        label.lineBreakMode = .byTruncatingMiddle
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let row = NSStackView()
+        row.spacing = 8
+        let out = BlockButton("Sign Out") { [weak row] _ in
+            Account.signOut()
+            row?.setViews([BlockButton("Sign In…") { _ in signIn() }], in: .trailing)
+        }
+        row.setViews([label, out], in: .trailing)
+        return row
+    }
 
     private func access() -> NSView {
         if !System.canPaste() { return BlockButton("Allow Pasting…") { _ in Paster.ask() } }
@@ -238,7 +254,7 @@ final class SettingsView: NSStackView {
     }
 }
 
-private final class BlockButton: NSButton {
+final class BlockButton: NSButton {
     private let act: (NSButton) -> Void
 
     init(_ title: String, _ act: @escaping (NSButton) -> Void) {

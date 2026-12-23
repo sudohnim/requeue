@@ -29,7 +29,9 @@ bin/launch
 ```
 
 This builds `build/Requeue.app` and starts it.
-Look for the octopus in the menu bar.
+Taco the octopus says hello and shows you each part.
+To see the guide again, open the settings and click Welcome Guide.
+After that, Taco lives in the menu bar.
 
 macOS asks for two permissions when you first need them:
 
@@ -75,7 +77,8 @@ You can change that time, ignore some apps, stop new copies, or delete everythin
 
 ## Privacy
 
-Requeue has no account, no analytics and no network access.
+Requeue needs no account and has no analytics.
+It uses the network only if you sign in, and your history stays on your Mac. Sync between Macs is not ready yet.
 It skips copies that password managers mark as private, and it ignores Passwords and Keychain Access.
 Your history is in `~/Library/Application Support/Requeue`, and only your user account can read that folder.
 The history is not encrypted, so turn on FileVault.

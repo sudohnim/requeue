@@ -9,13 +9,20 @@ extension AppTests {
     @MainActor final class PanelDriver {
         let main: MainPanel
         var captures = 0
+        var guides = 0
         var saves = true
         var recording: [Bool] = []
 
         init(_ store: Store) {
             weak var me: PanelDriver?
-            main = MainPanel(store: store) { me?.captures += 1 } settings: {
-                SettingsView(store: store, saves: true) { me?.saves = $0 } recorder: { me?.recording.append($0) }
+            main = MainPanel(store: store) { me?.captures += 1 } guide: { me?.guides += 1 } pages: { page in
+                let recorder: (Bool) -> Void = { me?.recording.append($0) }
+                let signIn: () -> Void = { me?.main.show(.login) }
+                return switch page {
+                case .settings:
+                    SettingsView(store: store, saves: true, setSaves: { me?.saves = $0 }, recorder: recorder, signIn: signIn)
+                case .login: LoginView()
+                }
             }
             me = self
         }

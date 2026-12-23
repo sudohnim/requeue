@@ -1,4 +1,5 @@
 import AppKit
+import Security
 import ServiceManagement
 
 /// The macOS calls that block, need a permission, or act outside this app. Tests replace them.
@@ -32,6 +33,26 @@ enum System {
     static var opensAtLogin: () -> Bool = { SMAppService.mainApp.status == .enabled }
     static var setOpensAtLogin: (Bool) throws -> Void = {
         try $0 ? SMAppService.mainApp.register() : SMAppService.mainApp.unregister()
+    }
+
+    static var fetch: (URLRequest) async throws -> (Data, URLResponse) = { try await URLSession.shared.data(for: $0) }
+
+    private static let sessionKey: [CFString: Any] = [
+        kSecClass: kSecClassGenericPassword, kSecAttrService: "com.sudohnim.requeue", kSecAttrAccount: "session",
+    ]
+    /// Keeps the session of the account in the Keychain. Nil removes it.
+    static var saveSession: (String?) throws -> Void = { token in
+        guard live else { return }
+        SecItemDelete(sessionKey as CFDictionary)
+        guard let token else { return }
+        let status = SecItemAdd(sessionKey.merging([kSecValueData: Data(token.utf8)]) { $1 } as CFDictionary, nil)
+        guard status == errSecSuccess else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
+    }
+    static var session: () -> String? = {
+        guard live else { return nil }
+        var out: CFTypeRef?
+        SecItemCopyMatching(sessionKey.merging([kSecReturnData: true]) { $1 } as CFDictionary, &out)
+        return (out as? Data).map { String(decoding: $0, as: UTF8.self) }
     }
 
     static var open: (URL) -> Void = { NSWorkspace.shared.open($0) }

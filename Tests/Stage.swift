@@ -26,9 +26,15 @@ import Testing
     var choice: String?
     var menus: [[String]] = []
     var mouse = NSPoint(x: -5000, y: -5000)
+    var session: String?
+    var requests: [URLRequest] = []
+    /// What the relay answers to each request.
+    var reply = (200, #"{"token": "secret", "email": "ana@example.com"}"#)
 
-    init() throws {
+    init() async throws {
         Self.ready
+        // A click before the event loop runs would start the loop inside the click, and never return.
+        while !NSApp.isRunning { try await Task.sleep(for: .milliseconds(10)) }
         NSApp.windows.forEach { $0.orderOut(nil) }
         UserDefaults(suiteName: "requeue.test")!.removePersistentDomain(forName: "requeue.test")
         // Unusual shortcuts, so that a test never takes the ones of a running Requeue.
@@ -36,6 +42,7 @@ import Testing
         Preferences.openShortcut = Shortcut(code: UInt32(kVK_F11), modifiers: keys)
         Preferences.captureShortcut = Shortcut(code: UInt32(kVK_F12), modifiers: keys)
         store = try Store(directory: Self.home.appending(path: UUID().uuidString))
+        Preferences.welcomed = true
         Preferences.board.clearContents()
         // A late callback can still reach the last test, so it stays until the next one starts.
         Self.current = self
@@ -52,6 +59,13 @@ import Testing
         System.opensAtLogin = { false }
         System.setOpensAtLogin = { [unowned self] in asked.append("login \($0)") }
         System.open = { [unowned self] in asked.append($0.absoluteString) }
+        System.saveSession = { [unowned self] in session = $0 }
+        System.session = { [unowned self] in session }
+        System.fetch = { @MainActor [unowned self] request in
+            requests.append(request)
+            let answer = HTTPURLResponse(url: request.url!, statusCode: reply.0, httpVersion: nil, headerFields: nil)!
+            return (Data(reply.1.utf8), answer)
+        }
         System.report = { [unowned self] message, _ in asked.append("report: \(message)") }
         System.quit = { [unowned self] in asked.append("quit") }
         System.mouse = { [unowned self] in mouse }

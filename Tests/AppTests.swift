@@ -85,13 +85,53 @@ extension AppTests {
         withExtendedLifetime(app) {}
     }
 
+    @Test func theFirstStartShowsTheGuideAndALinkEndsTheSignIn() async throws {
+        Preferences.welcomed = false
+        Preferences.guideStep = Guide.Step.sync.rawValue
+        let app = launch()
+        let guide = GuideDriver()
+        #expect(guide.texts.contains("Use Requeue on all your Macs"), "the guide continues where it was")
+        guide.press("Continue with Google")
+        app.application(NSApp, open: [URL(string: "requeue://login")!])
+        try await until("the guide shows the problem") { guide.texts.contains("The sign-in did not finish. Try again.") }
+        guide.press("Continue with Google")
+        app.application(NSApp, open: [URL(string: "requeue://login?code=abc")!])
+        try await until("the guide shows the account") { guide.texts.contains("ana@example.com") }
+        #expect(panel == nil)
+        guide.window!.performClose(nil)
+
+        Account.signIn(with: .google)
+        app.application(NSApp, open: [URL(string: "requeue://login?code=abc")!])
+        try await until("the settings show") { panel?.contentView!.all(SettingsView.self).count == 1 }
+        control("Sign Out").performClick(nil)
+        control("Sign In…").performClick(nil)
+        Account.signIn(with: .google)
+        app.application(NSApp, open: [URL(string: "requeue://login")!])
+        try await until("the login shows the problem") { Account.failed && panel?.contentView!.all(LoginView.self).count == 1 }
+        withExtendedLifetime(app) {}
+    }
+
+    @Test func theSettingsOpenTheGuideAndTheGuideOpensThePanel() async throws {
+        let app = launch(["REQUEUE_OPEN": "settings"])
+        control("Change shortcut: Open Requeue").performClick(nil)
+        panel!.contentView!.all(PillButton.self).first { $0.label == "Welcome Guide" }!.performClick(nil)
+        let guide = GuideDriver()
+        #expect(panel == nil && guide.texts.contains("Hi, I'm Taco."))
+        guide.press("Show Me")
+        guide.press("Continue")
+        try await until("the panel comes up") { panel != nil }
+        withExtendedLifetime(app) {}
+    }
+
     @Test func testOptionsOpenEachWindow() {
         let settings = launch(["REQUEUE_OPEN": "settings"])
         #expect(control("Quit").isEnabled)
         let capture = launch(["REQUEUE_OPEN": "{{10,10},{100,100}}"])
         #expect(overlay != nil)
         overlay?.contentView?.cancelOperation(nil)
-        withExtendedLifetime((settings, capture)) {}
+        let guide = launch(["REQUEUE_OPEN": "guide3"])
+        #expect(GuideDriver().texts.contains("Copy what you can't select"))
+        withExtendedLifetime((settings, capture, guide)) {}
     }
 
     @Test func aBrokenHistoryFolderQuitsWithAnAlert() throws {
@@ -216,9 +256,10 @@ extension AppTests {
     /// AppKit makes every view decodable. This app never decodes one.
     @Test func viewsAreNotDecodable() async throws {
         try store.add(.text("one", app: ""))
-        let panels = [PanelDriver(store), PanelDriver(store)]
+        let panels = (0..<3).map { _ in PanelDriver(store) }
         panels[0].main.open()
-        panels[1].main.open(settings: true)
+        panels[1].main.open(.settings)
+        panels[2].main.open(.login)
         let capture = Capture(store: store)
         capture.begin(selecting: NSRect(x: 200, y: 300, width: 300, height: 120))
         try await until("the result shows", 60) { !Preferences.board.types!.isEmpty }

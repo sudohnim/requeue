@@ -6,6 +6,8 @@ enum Preferences {
     static let board = ProcessInfo.processInfo.environment["REQUEUE_BOARD"]
         .map { NSPasteboard(name: .init($0)) } ?? .general
 
+    static let relay = URL(string: ProcessInfo.processInfo.environment["REQUEUE_RELAY"] ?? "https://relay-production-e6f28351.up.railway.app")!
+
     static let changed = Notification.Name("RequeuePreferencesChanged")
     static let sizeLimit = 1_000_000_000
 
@@ -33,6 +35,23 @@ enum Preferences {
     static var captureShortcut: Shortcut {
         get { shortcut("captureShortcut", .capture) }
         set { set([Int(newValue.code), Int(newValue.modifiers)], "captureShortcut") }
+    }
+
+    static var welcomed: Bool {
+        get { defaults.bool(forKey: "welcomed") }
+        set { set(newValue, "welcomed") }
+    }
+
+    /// The step where the guide continues after a restart.
+    static var guideStep: Int {
+        get { defaults.integer(forKey: "guideStep") }
+        set { set(newValue, "guideStep") }
+    }
+
+    /// The email address of the account. It is nil when the person is not signed in.
+    static var account: String? {
+        get { defaults.string(forKey: "account") }
+        set { set(newValue, "account") }
     }
 
     /// Zero means that items never expire.

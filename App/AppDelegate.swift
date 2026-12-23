@@ -5,6 +5,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var store: Store!
     private var watcher: Watcher!
     private var main: MainPanel!
+    private var guide: Guide!
     private var capture: Capture!
     private var status: NSStatusItem!
     private var cleaner: Timer?
@@ -22,14 +23,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         watcher = Watcher(store: store, board: Preferences.board)
         watcher.failed = { System.report("a copy was not stored", $0) }
         capture = Capture(store: store)
+        let recorder: (Bool) -> Void = { [weak self] on in on ? self?.keys.clear() : self?.setKeys() }
+        guide = Guide(store: store, showPanel: { [weak self] in self?.main.open() }, recorder: recorder)
         main = MainPanel(store: store) { [weak self] in
             self?.capture.begin()
-        } settings: { [unowned self] in
-            SettingsView(store: store, saves: !watcher.paused) { [weak self] on in
-                self?.watcher.paused = !on
-                self?.status.button?.appearsDisabled = !on
-            } recorder: { [weak self] on in
-                on ? self?.keys.clear() : self?.setKeys()
+        } guide: { [weak self] in
+            self?.guide.open()
+        } pages: { [unowned self] page in
+            let signIn: () -> Void = { [weak self] in self?.main.show(.login) }
+            switch page {
+            case .settings:
+                return SettingsView(
+                    store: store, saves: !watcher.paused,
+                    setSaves: { [weak self] on in
+                        self?.watcher.paused = !on
+                        self?.status.button?.appearsDisabled = !on
+                    }, recorder: recorder, signIn: signIn)
+            case .login: return LoginView()
             }
         }
 
@@ -45,7 +55,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         watcher.start()
         cleaner = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in self?.clean() }
         cleaner?.tolerance = 600
+        if !Preferences.welcomed { guide.open(.init(rawValue: Preferences.guideStep) ?? .hello) }
         openForTest()
+    }
+
+    /// The browser opens this link at the end of a sign-in.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        Task { @MainActor in
+            for url in urls { await Account.finish(url) }
+            if guide.isOpen { return guide.refresh() }
+            main.open(.settings)
+            if Account.failed { main.show(.login) }
+        }
     }
 
     @objc private func apply() {
@@ -80,6 +101,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
         edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        edit.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         let bar = NSMenu()
         bar.addItem(NSMenuItem())
         bar.addItem(withTitle: "Edit", action: nil, keyEquivalent: "").submenu = edit
@@ -93,8 +115,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         switch options["REQUEUE_OPEN"] {
         case "main": main.open()
         case let rect? where rect.hasPrefix("{"): capture.begin(selecting: NSRectFromString(rect))
-        case "settings": main.open(settings: true)
-        default: break
+        case let name? where name.hasPrefix("guide"):
+            guide.open(Int(name.dropFirst(5)).flatMap(Guide.Step.init) ?? .hello)
+        case let name?: Page(name: name).map { main.open($0) }
+        case nil: break
         }
     }
 }

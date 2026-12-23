@@ -249,7 +249,9 @@ final class Capture {
         guard let display = content.displays.first(where: { $0.displayID == number }) else {
             throw CaptureError.noDisplay
         }
-        let filter = SCContentFilter(display: display, excludingApplications: own(content), exceptingWindows: [])
+        // The guide has a picture to try this on. The dimming and the bar are on higher layers.
+        let guide = content.windows.filter { $0.owningApplication?.processID == getpid() && $0.windowLayer == 0 }
+        let filter = SCContentFilter(display: display, excludingApplications: own(content), exceptingWindows: guide)
         let config = SCStreamConfiguration()
         config.sourceRect = CGRect(
             x: rect.minX, y: screen.frame.height - rect.maxY, width: rect.width, height: rect.height)
