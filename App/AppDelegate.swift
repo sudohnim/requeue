@@ -1,12 +1,14 @@
 import AppKit
 import RequeueCore
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+@MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
     private var store: Store!
     private var watcher: Watcher!
     private var main: MainPanel!
     private var guide: Guide!
     private var sync: Sync!
+    private var plan: Plan!
+    private var saves = true { didSet { enforce() } }
     private var capture: Capture!
     private var status: NSStatusItem!
     private var cleaner: Timer?
@@ -24,7 +26,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         watcher = Watcher(store: store, board: Preferences.board)
         watcher.failed = { System.report("a copy was not stored", $0) }
+        watcher.saved = { Analytics.count("saved") }
         capture = Capture(store: store)
+        plan = Plan(shop: .current)
         let recorder: (Bool) -> Void = { [weak self] on in on ? self?.keys.clear() : self?.setKeys() }
         sync = Sync(store: store)
         guide = Guide(store: store, showPanel: { [weak self] in self?.main.open($0) }, recorder: recorder)
@@ -32,13 +36,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             switch page {
             case .settings:
                 return SettingsView(
-                    store: store, sync: sync, saves: !watcher.paused,
-                    setSaves: { [weak self] on in
-                        self?.watcher.paused = !on
-                        self?.status.button?.appearsDisabled = !on
-                    }, recorder: recorder, openSync: { [weak self] in self?.main.show(.sync) },
+                    store: store, sync: sync, saves: saves, setSaves: { [weak self] in self?.saves = $0 }, recorder: recorder,
+                    openSync: { [weak self] in self?.main.show(.sync) },
+                    openPlan: plan.shop == nil ? nil : { [weak self] in self?.main.show(.plan) },
                     tutorial: { [weak self] in self?.main.close { self?.guide.open() } })
             case .sync: return SyncView(store: store, sync: sync)
+            case .plan: return PlanView(plan)
             }
         }
 
@@ -51,9 +54,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         apply()
         NotificationCenter.default.addObserver(self, selector: #selector(apply), name: Preferences.changed, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(planChanged), name: Plan.changed, object: plan)
+        guide.closed = { [weak self] in
+            guard let self else { return }
+            enforce()
+            if plan.isLocked { main.open(.plan) }
+        }
+        Account.arrived = { [weak self] identity in Task { await self?.signedIn(identity) } }
         watcher.start()
+        plan.start()
         sync.start()
-        cleaner = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in self?.clean() }
+        Analytics.start()
+        cleaner = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                self?.clean()
+                await Analytics.flush()
+            }
+        }
         cleaner?.tolerance = 600
         if !Preferences.welcomed { guide.open(.init(rawValue: Preferences.guideStep) ?? .hello) }
         openForTest()
@@ -62,14 +79,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The browser opens this link at the end of a sign-in.
     func application(_ application: NSApplication, open urls: [URL]) {
         Task { @MainActor in
-            for url in urls {
-                if let identity = await Account.finish(url) { await sync.begin(identity) }
-            }
-            if guide.isOpen { return guide.refresh() }
-            main.open(.settings)
-            main.show(.sync)
+            for url in urls { await signedIn(await Account.finish(url)) }
         }
     }
+
+    func applicationWillTerminate(_ notification: Notification) { Analytics.stop() }
+
+    @MainActor private func signedIn(_ identity: Identity?) async {
+        if let identity { await sync.begin(identity) }
+        if guide.isOpen { return guide.refresh() }
+        main.open(.settings)
+        main.show(.sync)
+    }
+
+    /// The guide works without a plan, so that a person can try the app first.
+    private func enforce() {
+        let pause = !saves || isLocked
+        if watcher.paused != pause { watcher.paused = pause }
+        status.button?.appearsDisabled = pause
+    }
+
+    @objc private func planChanged() {
+        let was = watcher.paused
+        enforce()
+        // The App Store dialog closes the panel, so this shows the result.
+        if was, saves, !watcher.paused { main.open(.plan) }
+    }
+
+    private var isLocked: Bool { plan.isLocked && !guide.isOpen }
 
     @objc private func apply() {
         watcher.ignored = Set(Preferences.ignoredApps)
@@ -79,8 +116,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func setKeys() {
         keys.set([
-            (Preferences.openShortcut, { [weak self] in self?.main.toggle() }),
-            (Preferences.captureShortcut, { [weak self] in self?.main.close(); self?.capture.begin() }),
+            (Preferences.openShortcut, { [weak self] in self?.openMain() }),
+            (Preferences.captureShortcut, { [weak self] in
+                guard let self else { return }
+                if isLocked { return main.open(.plan) }
+                main.close()
+                capture.begin()
+            }),
         ])
     }
 
@@ -93,7 +135,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    @objc private func openMain() { main.toggle() }
+    @objc private func openMain() { main.toggle(isLocked ? .plan : nil) }
 
     /// Never visible, but text fields need it for Cmd+C, Cmd+V, Cmd+A and Cmd+Z.
     private func editMenu() -> NSMenu {

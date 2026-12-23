@@ -76,6 +76,7 @@ public final class Watcher {
     }
     public var ignored: Set<String> = []
     public var failed: ((Error) -> Void)?
+    public var saved: (() -> Void)?
 
     private let board: NSPasteboard
     private let store: Store
@@ -116,8 +117,11 @@ public final class Watcher {
                 return
             }
             guard let clip = readClip(self.board, app: app) else { return }
-            self.work.async { [store = self.store, failed = self.failed] in
-                do { try store.add(clip) } catch { failed?(error) }
+            self.work.async { [store = self.store, failed = self.failed, saved = self.saved] in
+                do {
+                    try store.add(clip)
+                    saved?()
+                } catch { failed?(error) }
                 if clip.image != nil { trimMemory() }
             }
         }

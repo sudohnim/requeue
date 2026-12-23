@@ -62,6 +62,7 @@ final class Guide: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     private var timer: Timer?
 
     var isOpen: Bool { window.isVisible }
+    var closed: (() -> Void)?
 
     init(store: Store, showPanel: @escaping (Page?) -> Void, recorder: @escaping (Bool) -> Void) {
         self.store = store
@@ -139,6 +140,9 @@ final class Guide: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         timer = nil
         Preferences.guideStep = 0
         Preferences.welcomed = true
+        Analytics.send("guide closed", ["step": "\(step)"])
+        // The window is still visible here.
+        DispatchQueue.main.async { [weak self] in self?.closed?() }
     }
 
     // MARK: Steps
@@ -205,9 +209,10 @@ final class Guide: NSObject, NSWindowDelegate, NSTextFieldDelegate {
             let login = Switch("Open at login", on: System.opensAtLogin()) { on in
                 do { try System.setOpensAtLogin(on) } catch { System.report("the login item did not change", error) }
             }
+            let share = Switch("Share usage data", on: Preferences.sharesUsage) { Preferences.sharesUsage = $0 }
             let open = shortcut("Open Requeue", Preferences.openShortcut) { Preferences.openShortcut = $0 }
             let copy = shortcut("Copy from screen", Preferences.captureShortcut) { Preferences.captureShortcut = $0 }
-            set([row("Open your copies", open), row("Copy from the screen", copy), row("Open me at login", login)])
+            set([row("Open your copies", open), row("Copy from the screen", copy), row("Open me at login", login), row("Share usage and crash data", share)])
             next.title = "Done"
         }
         wave()

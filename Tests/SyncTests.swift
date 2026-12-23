@@ -79,7 +79,7 @@ private let relayBinary = URL(filePath: #filePath).deletingLastPathComponent().d
     var stored: [Data] {
         let blobs = folder.appending(path: "blobs")
         return (try? FileManager.default.contentsOfDirectory(at: blobs, includingPropertiesForKeys: nil))?
-            .compactMap { try? Data(contentsOf: $0) } ?? []
+            .filter { !$0.lastPathComponent.hasPrefix("backup") }.compactMap { try? Data(contentsOf: $0) } ?? []
     }
 }
 
@@ -218,6 +218,56 @@ extension AppTests {
         await one.sync.stop()
     }
 
+    @Test(.enabled(if: hasRelay)) func aRemovedMacLeavesNoKeyBehind() async throws {
+        let relay = try await LocalRelay()
+        defer { relay.process.terminate() }
+        let one = try await relay.first()
+        let id = try one.store.addGroup("Work")
+        try one.add("first", to: id)
+        try one.store.setSyncs(id, true)
+        let two = try await relay.second(after: one), three = try await relay.second(after: one)
+        for mac in [two, three] { try await until("the item arrives") { try mac.bodies("Work") == ["first"] } }
+        let old = relay.stored
+        await three.sync.stop()
+        try three.add("made offline", to: three.group("Work").id)
+        await one.sync.remove(one.sync.look.macs[1].id)
+        try await until("the removed Mac is signed out") { two.sync.look.stage == .signedOut }
+        try await until("a new recovery key shows") { one.recoveryKey != nil }
+        one.sync.savedRecovery()
+        try await until("all is sent again") { try one.store.pending() == nil && relay.stored.count >= 2 }
+        #expect(try relay.db().rows("SELECT id FROM object") { $0.string(0) }.count == 2)
+        #expect(relay.stored.filter { !old.contains($0) }.count == 2)
+
+        three.sync.start()
+        try await until("the other Mac needs a code") { three.sync.look.stage == .waiting(code: nil) }
+        try await until("the first Mac sees it") { one.waiting != nil }
+        one.sync.add(one.waiting!)
+        try await until("both Macs know the code") { three.code != nil && one.sync.look.adding?.ready == true }
+        await one.sync.enter(three.code!)
+        try await until("it asks") { three.sync.look.stage == .confirm }
+        three.sync.confirm()
+        try await until("both agree") { try one.bodies("Work") == ["first", "made offline"] }
+        #expect(try three.bodies("Work") == ["first", "made offline"])
+        for mac in [one, three] { await mac.sync.stop() }
+    }
+
+    @Test(.enabled(if: hasRelay)) func aRemovalFinishesAfterAStop() async throws {
+        let relay = try await LocalRelay()
+        defer { relay.process.terminate() }
+        let one = try await relay.first()
+        let id = try one.store.addGroup("Work")
+        try one.store.setSyncs(id, true)
+        let two = try await relay.second(after: one)
+        try await until("the group arrives") { try !two.store.groups().isEmpty }
+        await one.sync.stop()
+        await one.sync.remove(one.sync.look.macs[1].id)
+        #expect(two.sync.look.stage == .ready)
+        one.sync.start()
+        try await until("the removal reaches the relay") { two.sync.look.stage == .signedOut }
+        try await until("the first Mac goes on") { one.recoveryKey != nil }
+        await one.sync.stop()
+    }
+
     @Test(.enabled(if: hasRelay)) func aRecoveryKeyOpensTheAccount() async throws {
         let relay = try await LocalRelay()
         defer { relay.process.terminate() }
@@ -286,8 +336,17 @@ extension AppTests {
         #expect(t.texts.contains("The old key stops working."))
         t.control("Cancel").performClick(nil)
         t.control("Remove Mac 1").performClick(nil)
+        #expect(t.texts.contains("You get a new recovery key."))
+        t.control("Remove").performClick(nil)
         try await until("the other Mac is out") { one.sync.look.stage == .signedOut }
-        await two.sync.stop()
+        try await until("the new recovery key shows") { t.texts.contains("Save your recovery key") }
+        t.control("I Saved It").performClick(nil)
+        t.control("Delete…").performClick(nil)
+        #expect(t.texts.contains("Your Macs keep their copies."))
+        t.control("Delete").performClick(nil)
+        try await until("the account is gone") { two.sync.look.stage == .signedOut }
+        #expect(try relay.db().rows("SELECT id FROM account") { $0.string(0) }.isEmpty)
+        #expect(try two.store.groups().map(\.name) == ["Work"])
     }
 
     @Test(.enabled(if: hasRelay)) func aWaitingMacCanUseTheRecoveryKey() async throws {

@@ -265,6 +265,7 @@ final class Capture {
 
     private func show(_ reading: Reading, _ image: CGImage, _ screen: NSScreen, _ view: SelectionView) throws {
         let hasText = !reading.lines.isEmpty
+        Analytics.count(hasText ? "text_captured" : "image_captured")
         let item = hasText ? try keep(.text(reading.text, app: "Screen")) : try keepImage(image)
         if hasText { view.light(reading.lines, outlined: !Self.isPlain(image)) } else { view.showImage() }
         view.peek()

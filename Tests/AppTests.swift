@@ -96,12 +96,12 @@ extension AppTests {
         #expect(panel == nil)
         guide.window!.performClose(nil)
 
-        Account.signIn(with: .google)
+        Account.signInWithGoogle()
         app.application(NSApp, open: [URL(string: "requeue://login?code=abc")!])
         try await until("the sync page shows") { panel?.contentView!.all(SyncView.self).count == 1 }
         control("Sign Out").performClick(nil)
         try await until("the login shows") { panel?.contentView!.all(LoginView.self).count == 1 }
-        Account.signIn(with: .google)
+        Account.signInWithGoogle()
         app.application(NSApp, open: [URL(string: "requeue://login")!])
         try await until("the login shows the problem") { Account.failed && panel?.contentView!.all(LoginView.self).count == 1 }
         withExtendedLifetime(app) {}
@@ -128,6 +128,46 @@ extension AppTests {
         let guide = launch(["REQUEUE_OPEN": "guide3"])
         #expect(GuideDriver().texts.contains("Copy what you can't select"))
         withExtendedLifetime((settings, capture, guide)) {}
+    }
+
+    @Test func aSignInWithAppleOpensTheSyncPage() async throws {
+        let app = launch()
+        await Account.signInWithApple()
+        try await until("the sync page shows") { panel?.contentView!.all(SyncView.self).count == 1 }
+        #expect(Preferences.account == "ana@example.com")
+        withExtendedLifetime(app) {}
+    }
+
+    @Test func withoutAPlanNothingNewIsSavedAndTheHistoryOpens() async throws {
+        let app = launch(["REQUEUE_PLAN": "none"])
+        let icon = status
+        try await until("the plan is known") { icon.appearsDisabled }
+        press(2)
+        #expect(overlay == nil && panel!.contentView!.all(PlanView.self).count == 1)
+        try await until("the price shows") { panel!.contentView!.all(NSButton.self).contains { $0.title == "Start Free Trial" } }
+        panel!.contentView!.all(PillButton.self).first { $0.label == "Clipboard" && !$0.isHiddenOrHasHiddenAncestor }!.performClick(nil)
+        #expect(panel!.contentView!.all(PlanView.self).isEmpty)
+        press(1)
+        press(1)
+        panel!.contentView!.all(NSButton.self).first { $0.title == "Start Free Trial" }?.performClick(nil)
+        try await until("the plan starts") { !icon.appearsDisabled }
+        press(2)
+        #expect(overlay != nil)
+        overlay?.contentView?.cancelOperation(nil)
+        app.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
+        withExtendedLifetime(app) {}
+    }
+
+    @Test func theGuideWorksBeforeThePlan() async throws {
+        Preferences.welcomed = false
+        let app = launch(["REQUEUE_PLAN": "none"])
+        let guide = GuideDriver(), icon = status
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(!icon.appearsDisabled)
+        guide.window!.performClose(nil)
+        try await until("the plan shows") { panel?.contentView!.all(PlanView.self).count == 1 }
+        #expect(icon.appearsDisabled)
+        withExtendedLifetime(app) {}
     }
 
     @Test func aBrokenHistoryFolderQuitsWithAnAlert() throws {

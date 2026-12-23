@@ -101,6 +101,27 @@ extension Store {
         }
     }
 
+    /// Sends each synced group again, for a new account key. The old time lets a real edit win.
+    public func restartSync() throws {
+        try write {
+            try db.transaction {
+                try db.run("DELETE FROM remote")
+                try db.run("UPDATE sync SET cursor = 0")
+                try db.run(
+                    """
+                    INSERT INTO outbox (kind, key, edited) SELECT 'group', uuid, 0 FROM grp
+                    WHERE syncs AND uuid NOT IN (SELECT key FROM outbox WHERE kind = 'group')
+                    """)
+                try db.run(
+                    """
+                    INSERT INTO outbox (kind, key, edited) SELECT 'item', hash, 0 FROM item
+                    WHERE grp IN (SELECT id FROM grp WHERE syncs) AND kind <> 'file'
+                    AND hash NOT IN (SELECT key FROM outbox WHERE kind = 'item') ORDER BY id
+                    """)
+            }
+        }
+    }
+
     // MARK: Changes of this Mac
 
     /// Groups come first, so that another Mac has the group before its items.

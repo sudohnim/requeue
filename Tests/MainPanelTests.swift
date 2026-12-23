@@ -13,7 +13,7 @@ extension AppTests {
         var saves = true
         var recording: [Bool] = []
 
-        init(_ store: Store, _ sync: Sync? = nil) {
+        init(_ store: Store, _ sync: Sync? = nil, plan: Plan? = nil) {
             let sync = sync ?? Sync(store: store)
             self.sync = sync
             sync.start()
@@ -24,9 +24,10 @@ extension AppTests {
                 case .settings:
                     SettingsView(
                         store: store, sync: sync, saves: true, setSaves: { me?.saves = $0 }, recorder: recorder,
-                        openSync: { me?.main.show(.sync) },
+                        openSync: { me?.main.show(.sync) }, openPlan: plan == nil ? nil : { me?.main.show(.plan) },
                         tutorial: { me?.guides += 1 })
                 case .sync: SyncView(store: store, sync: sync)
+                case .plan: PlanView(plan!)
                 }
             }
             me = self

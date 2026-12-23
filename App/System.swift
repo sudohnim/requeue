@@ -1,4 +1,5 @@
 import AppKit
+import AuthenticationServices
 import Security
 import ServiceManagement
 
@@ -11,10 +12,8 @@ enum System {
     static let takesKeys = live || ProcessInfo.processInfo.environment["REQUEUE_KEYS"] != nil
     static func activate() { if takesKeys { NSApp.activate() } }
 
-    static var canPaste: () -> Bool = { !live || AXIsProcessTrusted() }
-    static var askForPaste: () -> Void = {
-        AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
-    }
+    static var canPaste: () -> Bool = { !live || CGPreflightPostEventAccess() }
+    static var askForPaste: () -> Void = { CGRequestPostEventAccess() }
     static var typePaste: () -> Void = {
         guard live else { return }
         let source = CGEventSource(stateID: .combinedSessionState)
@@ -73,6 +72,14 @@ enum System {
 
     private static var testSession: URL { Preferences.folder.appending(path: "session") }
 
+    /// Only a build with a provisioning profile can use Sign in with Apple.
+    static var hasApple: () -> Bool = {
+        SecTaskCreateFromSelf(nil).flatMap {
+            SecTaskCopyValueForEntitlement($0, "com.apple.developer.applesignin" as CFString, nil)
+        } != nil
+    }
+    static var appleToken: @MainActor (String) async throws -> String = { try await AppleSignIn().token(nonce: $0) }
+
     static var open: (URL) -> Void = { NSWorkspace.shared.open($0) }
     static var quit: () -> Void = { NSApp.terminate(nil) }
     static var ask: (NSAlert) -> NSApplication.ModalResponse = { $0.runModal() }
@@ -83,5 +90,44 @@ enum System {
     static var report: (String, Error) -> Void = {
         NSLog("Requeue: %@: %@", $0, "\($1)")
         NSSound.beep()
+        Analytics.report($0, $1)
+    }
+}
+
+@MainActor private final class AppleSignIn: NSObject, ASAuthorizationControllerDelegate,
+    ASAuthorizationControllerPresentationContextProviding
+{
+    private struct NoToken: Error {}
+    private var done: CheckedContinuation<String, Error>?
+    /// The main panel closes when the dialog takes the keyboard, so the dialog needs its own window.
+    private let anchor = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1, height: 1), styleMask: .borderless, backing: .buffered, defer: false)
+
+    func token(nonce: String) async throws -> String {
+        let request = ASAuthorizationAppleIDProvider().createRequest()
+        request.requestedScopes = [.email]
+        request.nonce = nonce
+        let controller = ASAuthorizationController(authorizationRequests: [request])
+        controller.delegate = self
+        controller.presentationContextProvider = self
+        anchor.isReleasedWhenClosed = false
+        anchor.center()
+        System.activate()
+        anchor.orderFrontRegardless()
+        defer { anchor.close() }
+        return try await withCheckedThrowingContinuation {
+            done = $0
+            controller.performRequests()
+        }
+    }
+
+    func presentationAnchor(for controller: ASAuthorizationController) -> ASPresentationAnchor { anchor }
+
+    func authorizationController(controller: ASAuthorizationController, didCompleteWithAuthorization result: ASAuthorization) {
+        let token = (result.credential as? ASAuthorizationAppleIDCredential)?.identityToken
+        done?.resume(with: token.map { .success(String(decoding: $0, as: UTF8.self)) } ?? .failure(NoToken()))
+    }
+
+    func authorizationController(controller: ASAuthorizationController, didCompleteWithError error: Error) {
+        done?.resume(throwing: error)
     }
 }

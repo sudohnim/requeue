@@ -105,23 +105,20 @@ final class SignInButtons: NSStackView {
         let apple = Theme.symbol("apple.logo", 16, .medium).withSymbolConfiguration(.init(paletteColors: [Theme.onInk]))!
         orientation = .vertical
         spacing = 10
-        setViews([
-            LargeButton("Continue with Apple", apple) { [weak self] in self?.start(.apple) },
-            LargeButton("Continue with Google", Self.google(17), fill: Theme.card, ink: Theme.ink) { [weak self] in
-                self?.start(.google)
-            }, hint,
-        ], in: .center)
-        hint.stringValue = Account.failed ? "The sign-in did not finish. Try again." : "Your browser opens to sign in."
+        let google = LargeButton("Continue with Google", Self.google(17), fill: Theme.card, ink: Theme.ink) { [weak self] in
+            self?.hint.stringValue = "Continue in your browser."
+            self?.hint.textColor = Theme.mute
+            Account.signInWithGoogle()
+        }
+        setViews([google, hint], in: .center)
+        if System.hasApple() {
+            insertView(LargeButton("Continue with Apple", apple) { Task { await Account.signInWithApple() } }, at: 0, in: .center)
+        }
+        hint.stringValue = Account.failed ? "The sign-in did not finish. Try again." : "Google opens in your browser."
         if Account.failed { hint.textColor = Theme.coral }
     }
 
     required init?(coder: NSCoder) { nil }
-
-    private func start(_ provider: Account.Provider) {
-        hint.stringValue = "Continue in your browser."
-        hint.textColor = Theme.mute
-        Account.signIn(with: provider)
-    }
 
     /// The Google logo, on a 48 × 48 grid.
     private static func google(_ size: CGFloat) -> NSImage {

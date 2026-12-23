@@ -33,7 +33,8 @@ final class SyncView: NSStackView, NSTextFieldDelegate {
     private let store: Store
     private let sync: Sync
     private var recovering = false
-    private var askingForKey = false
+    private enum Question: Equatable { case newKey, deletion, removal(String) }
+    private var question: Question?
     private weak var field: NSTextField?
     private weak var hint: NSTextField?
     private var groups: [Group] = []
@@ -188,6 +189,7 @@ final class SyncView: NSStackView, NSTextFieldDelegate {
                     (group.name, Switch("Sync \(group.name)", on: group.syncs) { [weak self, store] on in
                         // This page made the change, so it needs no new controls.
                         if let n = self?.groups.firstIndex(where: { $0.id == group.id }) { self?.groups[n].syncs = on }
+                        Analytics.send("group sync changed", ["on": on])
                         do { try store.setSyncs(group.id, on) } catch { System.report("the group did not change", error) }
                     })
                 }, truncates: true)
@@ -204,11 +206,16 @@ final class SyncView: NSStackView, NSTextFieldDelegate {
             macs.titles[n].textColor = Theme.coral
         }
 
-        let new = BlockButton(askingForKey ? "Make New Key" : "New Key…") { [weak self] _ in self?.newKey() }
+        let new = BlockButton("New Key…") { [weak self, sync] _ in
+            sync.look.savedRecovery ? self?.ask(.newKey) : self?.makeKey()
+        }
+        let delete = BlockButton("Delete…") { [weak self] _ in self?.ask(.deletion) }
         let account = RowGroup([
             ("Status", SyncStatus(sync)), (sync.email, signOut()),
-            (askingForKey ? "The old key stops working." : "Recovery key", askingForKey
-                ? NSStackView(views: [BlockButton("Cancel") { [weak self] _ in self?.ask(false) }, new]) : new),
+            question == .newKey ? ("The old key stops working.", answers("Make New Key") { [weak self] in self?.makeKey() })
+                : ("Recovery key", new),
+            question == .deletion ? ("Your Macs keep their copies.", answers("Delete") { [sync] in Task { await sync.deleteAccount() } })
+                : ("Delete account", delete),
         ], truncates: true)
         return [("Groups that sync", choices), ("Your Macs", macs), ("Account", account)].map { name, rows in
             let title = label(name, .systemFont(ofSize: 12, weight: .medium), Theme.mute)
@@ -221,15 +228,22 @@ final class SyncView: NSStackView, NSTextFieldDelegate {
         }
     }
 
-    private func newKey() {
-        guard askingForKey || !sync.look.savedRecovery else { return ask(true) }
-        askingForKey = false
-        Task { await sync.makeRecovery() }
+    private func makeKey() { Task { await sync.makeRecovery() } }
+
+    private func ask(_ new: Question?) {
+        question = new
+        show()
     }
 
-    private func ask(_ asking: Bool) {
-        askingForKey = asking
-        show()
+    /// The question stands in the row, because a dialog closes the panel.
+    private func answers(_ title: String, _ act: @escaping () -> Void) -> NSView {
+        let yes = BlockButton(title) { [weak self] _ in
+            self?.ask(nil)
+            act()
+        }
+        yes.attributedTitle = NSAttributedString(
+            string: title, attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: Theme.coral])
+        return NSStackView(views: [BlockButton("Cancel") { [weak self] _ in self?.ask(nil) }, yes])
     }
 
     private func row(_ mac: Sync.Mac) -> (String, NSView) {
@@ -239,8 +253,14 @@ final class SyncView: NSStackView, NSTextFieldDelegate {
             return (adding.failed ? "Wrong code" : "Code on \(mac.name)", NSStackView(views: [input("Code", width: 84), cancel]))
         }
         if mac.isThis { return (mac.name, note("This Mac")) }
-        let button = BlockButton(mac.isApproved ? "Remove" : "Add…") { [sync] _ in
-            if mac.isApproved { Task { await sync.remove(mac.id) } } else { sync.add(mac.id) }
+        if question == .removal(mac.id) {
+            let others = sync.look.macs.filter(\.isApproved).count > 2
+            return (others ? "You add the others again." : "You get a new recovery key.", answers("Remove") { [sync] in
+                Task { await sync.remove(mac.id) }
+            })
+        }
+        let button = BlockButton(mac.isApproved ? "Remove…" : "Add…") { [weak self, sync] _ in
+            mac.isApproved ? self?.ask(.removal(mac.id)) : sync.add(mac.id)
         }
         button.setAccessibilityLabel("\(mac.isApproved ? "Remove" : "Add") \(mac.name)")
         return (mac.name, sync.look.added.contains(mac.id) ? NSStackView(views: [note("Added"), button]) : button)

@@ -1,4 +1,5 @@
 import AppKit
+import AuthenticationServices
 import Carbon.HIToolbox
 import CryptoKit
 import Testing
@@ -126,21 +127,43 @@ extension AppTests {
 
     @Test func providerButtonsDrawAndOpenTheBrowser() throws {
         let s = open(.sync)
-        for (title, name) in [("Continue with Apple", "apple"), ("Continue with Google", "google")] {
+        for title in ["Continue with Apple", "Continue with Google"] {
             let button = s.control(title)
             let calm = button.pixels().color(20, 8)
             button.mouseEntered(with: click(.mouseMoved, .zero))
             #expect(button.pixels().color(20, 8) != calm)
             button.mouseExited(with: click(.mouseMoved, .zero))
             #expect(button.drawsFocusRing && !button.focusRingMaskBounds.isEmpty && button.acceptsFirstMouse(for: nil))
-            button.performClick(nil)
-            #expect(asked.last?.hasPrefix("\(Preferences.relay)/login/\(name)?challenge=") == true)
         }
+        s.control("Continue with Google").performClick(nil)
+        #expect(asked.last?.hasPrefix("\(Preferences.relay)/login/google?challenge=") == true)
         #expect(s.texts.contains("Continue in your browser."))
     }
 
+    @Test func appleSignsInThroughTheMac() async throws {
+        var results: [Identity?] = []
+        Account.arrived = { results.append($0) }
+        var hash = ""
+        System.appleToken = { hash = $0; return "signed" }
+        open(.sync).control("Continue with Apple").performClick(nil)
+        try await until("the relay answers") { results.count == 1 }
+        #expect(results[0]?.email == "ana@example.com" && requests[0].url!.path == "/sessions/apple")
+        let body = try JSONDecoder().decode([String: String].self, from: requests[0].httpBody!)
+        #expect(body["token"] == "signed")
+        #expect(hash == SHA256.hash(data: Data(body["nonce"]!.utf8)).map { String(format: "%02x", $0) }.joined())
+
+        System.appleToken = { _ in throw ASAuthorizationError(.canceled) }
+        await Account.signInWithApple()
+        #expect(results.count == 2 && results[1] == nil && Account.failed && asked.isEmpty)
+        System.appleToken = { _ in throw URLError(.unknown) }
+        await Account.signInWithApple()
+        #expect(asked == ["report: the sign-in failed"])
+        System.hasApple = { false }
+        #expect(!open(.sync).root.all(NSButton.self).contains { $0.title == "Continue with Apple" })
+    }
+
     @Test func aSignInSendsTheSecretAndKeepsTheSession() async throws {
-        Account.signIn(with: .google)
+        Account.signInWithGoogle()
         let challenge = URLComponents(string: asked[0])!.queryItems![0].value!
         let identity = await Account.finish(URL(string: "requeue://login?code=abc")!)
         #expect(identity == Identity(token: "secret", device: "one", email: "ana@example.com") && !Account.failed)
@@ -165,7 +188,7 @@ extension AppTests {
     @Test func aFailedSignInSaysSo() async throws {
         for (link, code) in [("requeue://login", 200), ("requeue://login?code=old", 400)] {
             reply.0 = code
-            Account.signIn(with: .apple)
+            Account.signInWithGoogle()
             #expect(await Account.finish(URL(string: link)!) == nil)
             #expect(Account.failed && session == nil && Preferences.account == nil)
             #expect(asked.last == "report: the sign-in failed")

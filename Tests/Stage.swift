@@ -59,6 +59,10 @@ import Testing
         System.askForPaste = { [unowned self] in asked.append("paste") }
         System.typePaste = { [unowned self] in asked.append("type") }
         System.askForCapture = { [unowned self] in asked.append("capture"); return false }
+        System.hasApple = { true }
+        System.appleToken = { [unowned self] in "token for \($0.count) \(asked.count)" }
+        Analytics.isOn = { false }
+        Account.arrived = { _ in }
         System.opensAtLogin = { false }
         System.setOpensAtLogin = { [unowned self] in asked.append("login \($0)") }
         System.open = { [unowned self] in asked.append($0.absoluteString) }

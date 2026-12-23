@@ -160,7 +160,7 @@ final class SettingsView: NSStackView {
 
     init(
         store: Store, sync: Sync, saves: Bool, setSaves: @escaping (Bool) -> Void, recorder: @escaping (Bool) -> Void,
-        openSync: @escaping () -> Void, tutorial: @escaping () -> Void
+        openSync: @escaping () -> Void, openPlan: (() -> Void)?, tutorial: @escaping () -> Void
     ) {
         self.store = store
         super.init(frame: .zero)
@@ -195,6 +195,7 @@ final class SettingsView: NSStackView {
         let app = NSStackView(views: [
             button("Tutorial", "Open tutorial", tutorial), BlockButton("Quit") { _ in System.quit() },
         ])
+        if let openPlan { app.insertView(button("Plan", "Open plan", openPlan), at: 0, in: .leading) }
         app.spacing = 8
         let ignored = BlockButton(Self.ignoredTitle()) { [weak self] in self?.chooseIgnored($0) }
         delete.spacing = 8
@@ -211,8 +212,8 @@ final class SettingsView: NSStackView {
             ]),
             RowGroup([
                 ("Appearance", look),
-                ("Pasting", access(System.canPaste(), "Allow pasting", Paster.ask)),
-                ("Screen reading", access(System.canCapture(), "Allow screen reading", Capture.askForAccess)),
+                ("Permissions", permissions()),
+                ("Share usage data", Switch("Share usage data", on: Preferences.sharesUsage) { Preferences.sharesUsage = $0 }),
                 ("Requeue", app),
             ]),
         ]
@@ -240,8 +241,11 @@ final class SettingsView: NSStackView {
         return button
     }
 
-    private func access(_ allowed: Bool, _ label: String, _ ask: @escaping () -> Void) -> NSView {
-        guard allowed else { return button("Allow…", label, ask) }
+    private func permissions() -> NSView {
+        var missing: [NSView] = []
+        if !System.canPaste() { missing.append(button("Allow Pasting…", "Allow pasting", Paster.ask)) }
+        if !System.canCapture() { missing.append(button("Allow Screen…", "Allow screen reading", Capture.askForAccess)) }
+        guard missing.isEmpty else { return NSStackView(views: missing) }
         let done = NSTextField(labelWithString: "Allowed")
         done.textColor = Theme.mute
         return done

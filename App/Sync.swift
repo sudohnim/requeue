@@ -7,6 +7,13 @@ struct Identity: Codable, Equatable {
     /// Nil until another Mac approves this one.
     var key: Data?
     var savedRecovery = false
+    /// The key that replaces `key` when a Mac leaves. It waits here until the relay agrees.
+    var next: NextKey?
+
+    struct NextKey: Codable, Equatable {
+        let key: Data
+        let removes: String
+    }
 }
 
 /// Keeps the groups that sync equal on all Macs of an account.
@@ -204,6 +211,7 @@ struct Identity: Codable, Equatable {
             newMacs = false
             try await meet()
         }
+        if approved, let next = identity?.next { try await replaceKey(with: next) }
         guard approved, let data = identity?.key else { return }
         let key = try AccountKey(data)
         while newChanges {
@@ -289,6 +297,15 @@ struct Identity: Codable, Equatable {
             if look.stage == .connecting { look.stage = .ready }
             return try await answer(list)
         }
+        if identity?.key != nil, list.contains(where: \.approved) {
+            // Another Mac made a new account key.
+            keep {
+                $0?.key = nil
+                $0?.next = nil
+                $0?.savedRecovery = false
+            }
+            joiner = nil
+        }
         if joiner == nil { joiner = try Pairing.Joiner() }
         guard let joiner else { return }
         guard me.publicKey == joiner.publicKey.base64EncodedString() else {
@@ -350,6 +367,7 @@ struct Identity: Codable, Equatable {
             $0?.savedRecovery = true
         }
         self.offered = nil
+        do { try store.restartSync() } catch { System.report("the sync did not start again", error) }
         look.stage = .ready
         (newMacs, newChanges) = (true, true)
         poke?.yield()
@@ -395,13 +413,45 @@ struct Identity: Codable, Equatable {
             try await $0.put("/devices/\(adding.id)/key", ["sealed_key": self.approver.seal(AccountKey(data), for: meeting)])
         }
         guard added else { return }
+        Analytics.send("mac added")
         look.added.insert(adding.id)
         look.adding = nil
     }
 
     func cancelAdding() { look.adding = nil }
 
-    func remove(_ id: String) async { await act { try await $0.delete("/devices/\(id)") } }
+    /// The removed Mac knows the account key, so the others get a new one.
+    func remove(_ id: String) async {
+        guard look.macs.first(where: { $0.id == id })?.isApproved == true else {
+            await act { try await $0.delete("/devices/\(id)") }
+            return
+        }
+        keep { $0?.next = .init(key: AccountKey().data, removes: id) }
+        poke?.yield()
+    }
+
+    /// A stop at any point is safe: the relay accepts the same request again.
+    private func replaceKey(with next: Identity.NextKey) async throws {
+        try await relay.put("/account/key", ["remove": next.removes])
+        try store.restartSync()
+        keep {
+            $0?.key = next.key
+            $0?.next = nil
+            $0?.savedRecovery = false
+        }
+        look.added = []
+        (newMacs, newChanges) = (true, true)
+        poke?.yield()
+        await makeRecovery()
+    }
+
+    /// The copies stay on each Mac.
+    func deleteAccount() async {
+        guard await act({ try await $0.delete("/account") }) else { return }
+        await stop()
+        forget()
+        Analytics.send("account deleted")
+    }
 
     // MARK: The recovery key
 

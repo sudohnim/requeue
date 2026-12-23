@@ -34,9 +34,10 @@ final class Shelf: NSScrollView {
 enum Page: String {
     case settings = "Settings"
     case sync = "Sync"
+    case plan = "Plan"
 
     init?(name: String) {
-        guard let page = ["settings": Page.settings, "sync": .sync][name] else { return nil }
+        guard let page = ["settings": Page.settings, "sync": .sync, "plan": .plan][name] else { return nil }
         self = page
     }
 }
@@ -241,8 +242,8 @@ final class MainPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollec
 
     // MARK: Open and close
 
-    func toggle() {
-        panel.isVisible && !closing ? close() : open()
+    func toggle(_ page: Page? = nil) {
+        panel.isVisible && !closing ? close() : open(page)
     }
 
     func open(_ page: Page? = nil) {
@@ -250,6 +251,7 @@ final class MainPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollec
         let mouse = System.mouse()
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? .main else { return }
         closing = false
+        Analytics.count("opened")
         self.screen = screen.frame
         search.stringValue = ""
         setSearching(false, animated: false)
@@ -518,6 +520,7 @@ final class MainPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollec
             change {
                 if let group = renaming { try store.renameGroup(group.id, name) } else {
                     let id = try store.addGroup(name)
+                    Analytics.send("group created", ["groups": groups.count + 1])
                     if let adding { try store.setGroup(adding.id, id) }
                     filter = .group(id)
                     index = 0
@@ -581,7 +584,9 @@ final class MainPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollec
         groups.map { group in
             let on = item.group == group.id
             return ActionItem(on ? "Remove from \(group.name)" : "Add to \(group.name)", image: Theme.dot(group.color)) {
-                [weak self] in self?.change { try self?.store.setGroup(item.id, on ? nil : group.id) }
+                [weak self] in
+                if !on { Analytics.count("grouped") }
+                self?.change { try self?.store.setGroup(item.id, on ? nil : group.id) }
             }
         } + [
             ActionItem("Add to New Group…", image: Theme.symbol("plus", 11)) { [weak self] in
@@ -597,6 +602,7 @@ final class MainPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollec
 
     private func copyItem() {
         guard let item = current else { return }
+        Analytics.count("copied")
         close { [self] in change { try store.write(item, to: Preferences.board) } }
     }
 
@@ -646,6 +652,7 @@ final class MainPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollec
 
     func controlTextDidChange(_ note: Notification) {
         guard note.object as? NSTextField === search else { return }
+        if search.stringValue.count == 1 { Analytics.count("searched") }
         index = 0
         reload()
         scroll.contentView.scroll(to: .zero)

@@ -9,6 +9,7 @@ enum Paster {
         do { try store.write(item, to: Preferences.board, plain: plain) } catch {
             return System.report("the item was not copied", error)
         }
+        Analytics.count("pasted")
         guard System.canPaste() else {
             if !asked { ask() }
             return

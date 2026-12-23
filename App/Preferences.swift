@@ -54,6 +54,25 @@ enum Preferences {
         set { set(newValue, "account") }
     }
 
+    static var sharesUsage: Bool {
+        get { defaults.object(forKey: "sharesUsage") as? Bool ?? true }
+        set { set(newValue, "sharesUsage") }
+    }
+
+    /// A random name of this installation, for the usage data only.
+    static var install: String {
+        if let id = defaults.string(forKey: "install") { return id }
+        let id = UUID().uuidString
+        defaults.set(id, forKey: "install")
+        return id
+    }
+
+    /// The usage data that a quit left behind.
+    static var unsent: Data? {
+        get { defaults.data(forKey: "unsent") }
+        set { defaults.set(newValue, forKey: "unsent") }
+    }
+
     /// Zero means that items never expire.
     static var keepDays: Int {
         get { defaults.object(forKey: "keepDays") as? Int ?? 30 }

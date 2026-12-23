@@ -72,6 +72,8 @@ extension AppTests {
         s.control("Open at login").performClick(nil)
         s.control("Quit").performClick(nil)
         #expect(asked == ["login true", "quit"])
+        s.control("Share usage data").performClick(nil)
+        #expect(!Preferences.sharesUsage)
         struct Refused: Error {}
         System.setOpensAtLogin = { _ in throw Refused() }
         s.control("Open at login").performClick(nil)
@@ -140,6 +142,6 @@ extension AppTests {
         System.canPaste = { true }
         System.canCapture = { true }
         s.main.open(.settings)
-        #expect(s.texts.filter { $0 == "Allowed" }.count == 2)
+        #expect(s.texts.filter { $0 == "Allowed" }.count == 1)
     }
 }
