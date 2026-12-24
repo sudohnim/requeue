@@ -171,7 +171,7 @@ final class Guide: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         next.title = "Continue"
         switch new {
         case .hello:
-            say("Hi, I'm Taco.", "I remember what you copy, so you don't have to.\nLet me show you around.")
+            say("Hi, I’m Taco.", "I remember what you copy, so you don’t have to.\nLet me show you around.")
             set([])
             next.title = "Show Me"
         case .copy:
@@ -179,7 +179,7 @@ final class Guide: NSObject, NSWindowDelegate, NSTextFieldDelegate {
             let line = field("Tacos taste better on a Tuesday.", "Text to copy")
             line.isEditable = false
             line.isSelectable = true
-            set([line])
+            set([well(line)])
             line.selectText(nil)
         case .paste:
             say("Get it back", "Your copies come up from the bottom of the screen.\nPress Return to paste the first one here.")
@@ -188,16 +188,16 @@ final class Guide: NSObject, NSWindowDelegate, NSTextFieldDelegate {
             line.delegate = self
             allow = System.canPaste() ? nil : BlockButton("Allow Pasting…") { _ in Paster.ask() }
             let open = shortcut("Open Requeue", Preferences.openShortcut) { Preferences.openShortcut = $0 }
-            set([line, row("Open them with", open), allow])
+            set([well(line), row("Open them with", open), allow])
             window.makeFirstResponder(line)
         case .screen:
-            say("Copy what you can't select", "Press the shortcut, then drag over the picture.")
+            say("Copy what you can’t select", "Press the shortcut, then drag over the picture.")
             allow = System.canCapture() ? nil : BlockButton("Allow Screen Reading…") { _ in Capture.askForAccess() }
             let copy = shortcut("Copy from screen", Preferences.captureShortcut) { Preferences.captureShortcut = $0 }
             set([Receipt(), allow ?? copy])
         case .sync:
             if let account = Preferences.account {
-                say("You're signed in", account)
+                say("You’re signed in", account)
                 set([BlockButton("Choose Groups…") { [showPanel] _ in showPanel(.sync) }])
             } else {
                 say(LoginView.title, LoginView.text)
@@ -205,7 +205,7 @@ final class Guide: NSObject, NSWindowDelegate, NSTextFieldDelegate {
                 next.title = "Not Now"
             }
         case .end:
-            say("That's everything.", "I'm in the menu bar when you need me.")
+            say("That’s everything.", "I’m in the menu bar when you need me.")
             let login = Switch("Open at login", on: System.opensAtLogin()) { on in
                 do { try System.setOpensAtLogin(on) } catch { System.report("the login item did not change", error) }
             }
@@ -261,11 +261,14 @@ final class Guide: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         let field = NSTextField(string: value)
         field.font = .systemFont(ofSize: 15)
         field.alignment = .center
-        field.bezelStyle = .roundedBezel
-        field.controlSize = .large
         field.setAccessibilityLabel(name)
-        field.widthAnchor.constraint(equalToConstant: 300).isActive = true
         return field
+    }
+
+    private func well(_ field: NSTextField) -> NSView {
+        let box = pill(field, Theme.well, radius: 10, height: 40)
+        box.widthAnchor.constraint(equalToConstant: 300).isActive = true
+        return box
     }
 
     private func shortcut(_ name: String, _ now: Shortcut, save: @escaping (Shortcut) -> Void) -> ShortcutButton {

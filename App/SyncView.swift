@@ -23,7 +23,7 @@ final class SyncStatus: NSTextField {
 
     @objc private func update() {
         stringValue = sync.request ?? sync.status
-        textColor = sync.request == nil ? Theme.mute : Theme.coral
+        textColor = sync.request == nil ? Theme.mute : Theme.alert
     }
 }
 
@@ -114,7 +114,7 @@ final class SyncView: NSStackView, NSTextFieldDelegate {
     }
 
     private func waiting(_ code: String?) -> NSView {
-        let digits = label(code.map { "\($0.prefix(3)) \($0.suffix(3))" } ?? "••• •••", Self.digits(34), code == nil ? Theme.mute : Theme.ink)
+        let digits = label(code.map { "\($0.prefix(3)) \($0.suffix(3))" } ?? "••• •••", Self.digits(34), code == nil ? Theme.onGlass : Theme.ink)
         digits.setAccessibilityLabel(code.map { "Code \($0)" } ?? "Waiting for your other Mac")
         let other = BlockButton("Use Recovery Key…") { [weak self] _ in self?.recover(true) }
         return column([digits, NSStackView(views: [other, signOut()])])
@@ -133,7 +133,7 @@ final class SyncView: NSStackView, NSTextFieldDelegate {
 
     private func recovery() -> NSView {
         let field = input("Recovery key", width: 330)
-        let hint = label("", .systemFont(ofSize: 13), Theme.coral)
+        let hint = label("", .systemFont(ofSize: 13), Theme.alert)
         self.hint = hint
         let use = BlockButton("Use Key") { [weak self] _ in self?.useKey() }
         let stack = column([field, hint, NSStackView(views: [BlockButton("Cancel") { [weak self] _ in self?.recover(false) }, use])])
@@ -197,13 +197,13 @@ final class SyncView: NSStackView, NSTextFieldDelegate {
             let dot = NSTextAttachment()
             dot.image = Theme.dot(group.color)
             let text = NSMutableAttributedString(attachment: dot)
-            text.append(NSAttributedString(string: "  \(group.name)", attributes: [.font: title.font!]))
+            text.append(NSAttributedString(string: "  \(group.name)", attributes: [.font: title.font!, .foregroundColor: Theme.ink]))
             title.attributedStringValue = text
         }
 
         let macs = RowGroup(sync.look.macs.map(row), truncates: true)
         if let adding = sync.look.adding, let n = sync.look.macs.firstIndex(where: { $0.id == adding.id }), adding.failed {
-            macs.titles[n].textColor = Theme.coral
+            macs.titles[n].textColor = Theme.alert
         }
 
         let new = BlockButton("New Key…") { [weak self, sync] _ in
@@ -218,7 +218,7 @@ final class SyncView: NSStackView, NSTextFieldDelegate {
                 : ("Delete account", delete),
         ], truncates: true)
         return [("Groups that sync", choices), ("Your Macs", macs), ("Account", account)].map { name, rows in
-            let title = label(name, .systemFont(ofSize: 12, weight: .medium), Theme.mute)
+            let title = label(name, .systemFont(ofSize: 12, weight: .medium), Theme.onGlass)
             let stack = NSStackView(views: [title, rows])
             stack.orientation = .vertical
             stack.alignment = .leading
@@ -242,7 +242,7 @@ final class SyncView: NSStackView, NSTextFieldDelegate {
             act()
         }
         yes.attributedTitle = NSAttributedString(
-            string: title, attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: Theme.coral])
+            string: title, attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: Theme.alert])
         return NSStackView(views: [BlockButton("Cancel") { [weak self] _ in self?.ask(nil) }, yes])
     }
 

@@ -72,7 +72,7 @@ class Banner: NSStackView {
     init(_ title: String, _ text: String, _ control: NSView) {
         super.init(frame: .zero)
         let mascot = NSImageView(image: Octopus.image(96))
-        let text = label(text, .systemFont(ofSize: 13), Theme.mute)
+        let text = label(text, .systemFont(ofSize: 13), Theme.onGlass)
         text.widthAnchor.constraint(equalToConstant: 330).isActive = true
         let words = NSStackView(views: [label(title, .systemFont(ofSize: 20, weight: .semibold)), text])
         words.orientation = .vertical
@@ -98,16 +98,16 @@ final class LoginView: Banner {
 }
 
 final class SignInButtons: NSStackView {
-    private let hint = label("", .systemFont(ofSize: 13), Theme.mute)
+    private let hint = label("", .systemFont(ofSize: 13), Theme.onGlass)
 
     init() {
         super.init(frame: .zero)
-        let apple = Theme.symbol("apple.logo", 16, .medium).withSymbolConfiguration(.init(paletteColors: [Theme.onInk]))!
+        let apple = Theme.symbol("apple.logo", 16, .medium, in: Theme.onInk)
         orientation = .vertical
         spacing = 10
         let google = LargeButton("Continue with Google", Self.google(17), fill: Theme.card, ink: Theme.ink) { [weak self] in
             self?.hint.stringValue = "Continue in your browser."
-            self?.hint.textColor = Theme.mute
+            self?.hint.textColor = Theme.onGlass
             Account.signInWithGoogle()
         }
         setViews([google, hint], in: .center)
@@ -115,7 +115,7 @@ final class SignInButtons: NSStackView {
             insertView(LargeButton("Continue with Apple", apple) { Task { await Account.signInWithApple() } }, at: 0, in: .center)
         }
         hint.stringValue = Account.failed ? "The sign-in did not finish. Try again." : "Google opens in your browser."
-        if Account.failed { hint.textColor = Theme.coral }
+        if Account.failed { hint.textColor = Theme.alert }
     }
 
     required init?(coder: NSCoder) { nil }

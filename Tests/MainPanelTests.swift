@@ -348,7 +348,7 @@ extension AppTests {
         let place = s.cards[0].convert(s.cards[0].bounds, to: nil)
         s.grid.enclosingScrollView!.scrollerStyle = .legacy
         #expect(s.cards[0].convert(s.cards[0].bounds, to: nil) == place)
-        #expect(place.minY == 14 && s.root.bounds.maxY - place.maxY == 56)
+        #expect(place.minY == 14 && s.root.bounds.maxY - place.maxY == 46)
     }
 
     @Test func panelSurvivesABrokenStore() throws {

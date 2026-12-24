@@ -23,6 +23,10 @@ enum Theme {
     static let coralLight = NSColor(hex: "#FF9B85")
     static let ink = NSColor.pair(NSColor(hex: "#17181A"), NSColor(hex: "#F2F3F5"))
     static let mute = NSColor.pair(NSColor(hex: "#62656B"), NSColor(hex: "#A6AAB2"))
+    /// Small text on the glass, which is lighter than a card in dark mode.
+    static let onGlass = NSColor.pair(NSColor(hex: "#54575D"), NSColor(hex: "#D3D6DB"))
+    /// Coral is too weak for small text.
+    static let alert = NSColor.pair(NSColor(hex: "#BF3A22"), coralLight)
     static let line = NSColor.pair(NSColor(hex: "#EAEBED"), NSColor(hex: "#3A3C41"))
     static let card = NSColor.pair(.white, NSColor(hex: "#2A2C30"))
     static let cardEdge = NSColor.pair(NSColor(white: 0.09, alpha: 0.09), NSColor(white: 1, alpha: 0.10))
@@ -36,6 +40,11 @@ enum Theme {
     static func symbol(_ name: String, _ size: CGFloat, _ weight: NSFont.Weight = .regular) -> NSImage {
         NSImage(systemSymbolName: name, accessibilityDescription: nil)!
             .withSymbolConfiguration(.init(pointSize: size, weight: weight))!
+    }
+
+    static func symbol(_ name: String, _ size: CGFloat, _ weight: NSFont.Weight, in color: NSColor) -> NSImage {
+        let look = NSImage.SymbolConfiguration(pointSize: size, weight: weight).applying(.init(paletteColors: [color]))
+        return NSImage(systemSymbolName: name, accessibilityDescription: nil)!.withSymbolConfiguration(look)!
     }
 
     static func dot(_ hex: String, _ size: CGFloat = 9, checked: Bool = false) -> NSImage {

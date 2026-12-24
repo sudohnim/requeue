@@ -120,16 +120,19 @@ final class PlanView: NSStackView {
             main = LargeButton(look.isBusy ? "One Moment…" : "Try Again") { [plan] in Task { await plan.ask() } }
             main.isEnabled = !look.isBusy
         }
-        let links = NSStackView(views: [
-            BlockButton("Restore") { [plan] _ in Task { await plan.restore() } },
-            BlockButton("Terms") { _ in System.open(Plan.terms) },
-            BlockButton("Privacy") { _ in System.open(Plan.privacy) },
-        ])
-        let hint = label(look.problem, .systemFont(ofSize: 13), Theme.coral)
+        let links = [
+            PillButton("Restore") { [plan] _ in Task { await plan.restore() } },
+            PillButton("Terms") { _ in System.open(Plan.terms) },
+            PillButton("Privacy") { _ in System.open(Plan.privacy) },
+        ]
+        for link in links { link.tint = Theme.onGlass }
+        let row = NSStackView(views: links)
+        row.spacing = 0
+        let hint = label(look.problem, .systemFont(ofSize: 13), Theme.alert)
         hint.isHidden = look.problem.isEmpty
-        let controls = NSStackView(views: [main, links, hint])
+        let controls = NSStackView(views: [main, row, hint])
         controls.orientation = .vertical
-        controls.spacing = 10
+        controls.spacing = 6
         setViews([Banner(title, text, controls)], in: .center)
     }
 }

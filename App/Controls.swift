@@ -97,6 +97,28 @@ final class PillButton: NSButton {
     }
 }
 
+/// A filled shape around a text field without a border.
+func pill(_ field: NSTextField, _ fill: NSColor, radius: CGFloat, height: CGFloat) -> NSBox {
+    field.isBordered = false
+    field.drawsBackground = false
+    field.focusRingType = .none
+    field.translatesAutoresizingMaskIntoConstraints = false
+    let box = NSBox()
+    box.boxType = .custom
+    box.borderWidth = 0
+    box.cornerRadius = radius
+    box.contentViewMargins = .zero
+    box.fillColor = fill
+    box.addSubview(field)
+    NSLayoutConstraint.activate([
+        box.heightAnchor.constraint(equalToConstant: height),
+        field.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 12),
+        field.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -12),
+        field.centerYAnchor.constraint(equalTo: box.centerYAnchor),
+    ])
+    return box
+}
+
 /// NSSwitch cannot take a tint, so this draws the same control in coral.
 final class Switch: NSButton {
     private let act: (Bool) -> Void

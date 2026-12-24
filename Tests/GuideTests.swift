@@ -39,7 +39,7 @@ extension AppTests {
         let g = GuideDriver()
         let room = NSScreen.main!.visibleFrame
         #expect(room.contains(g.window!.frame) && g.window!.frame.minY >= room.minY + 280, "the main panel has room below")
-        #expect(g.texts.contains("Hi, I'm Taco.") && g.button("Back") == nil)
+        #expect(g.texts.contains("Hi, I’m Taco.") && g.button("Back") == nil)
 
         g.press("Show Me")
         #expect(g.field("Text to copy")?.currentEditor()?.selectedRange.length == 32)
@@ -58,7 +58,7 @@ extension AppTests {
         #expect(recording == [true, false] && Preferences.guideStep == 3)
         try store.add(.text("not from the screen", app: "Notes"))
         try await Task.sleep(for: .milliseconds(100))
-        #expect(g.texts.contains("Copy what you can't select"))
+        #expect(g.texts.contains("Copy what you can’t select"))
         try store.add(.text("Two tacos, extra salsa", app: "Screen"))
         try await until("Taco sees the text") { g.texts.contains("“Two tacos, extra salsa”") }
 

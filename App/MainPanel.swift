@@ -44,8 +44,8 @@ enum Page: String {
 
 /// The main panel: the clipboard history and its pages. It slides up from the bottom edge and never activates the app.
 final class MainPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollectionViewDataSource, NSCollectionViewDelegate {
-    private static let header: CGFloat = 58
-    private static let middle: CGFloat = 32
+    private static let header: CGFloat = 48
+    private static let middle: CGFloat = 25
     private static let bottom: CGFloat = 16
     private static let inset: CGFloat = 12
     private static let page = 100
@@ -154,7 +154,7 @@ final class MainPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollec
             "Search", image: Theme.symbol("magnifyingglass", 14), icon: NSSize(width: 32, height: 32), radius: 16
         ) { [weak self] _ in self?.lensPressed() }
         lens.toolTip = "Search (⌘F)"
-        lens.tint = Theme.mute
+        lens.tint = Theme.onGlass
         find.boxType = .custom
         find.borderWidth = 0
         find.cornerRadius = 16
@@ -172,21 +172,23 @@ final class MainPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollec
         bar.setViews([find, tabs], in: .center)
         bar.spacing = 8
 
-        back = PillButton("Clipboard", image: Theme.symbol("chevron.left", 12, .medium)) { [weak self] _ in
+        back = PillButton("Clipboard", image: Theme.symbol("chevron.left", 12, .medium), radius: 16) { [weak self] _ in
             self?.goBack()
         }
         heading.font = .systemFont(ofSize: 13, weight: .semibold)
+        heading.textColor = Theme.ink
 
         tabs.spacing = 8
-        gear = PillButton("Settings", image: Theme.symbol("gearshape", 15), icon: NSSize(width: 34, height: 34)) {
+        gear = PillButton("Settings", image: Theme.symbol("gearshape", 15), icon: NSSize(width: 34, height: 34), radius: 17) {
             [weak self] _ in self?.trail.last == .settings ? self?.goBack() : self?.show(.settings)
         }
         gear.toolTip = "Settings (⌘,)"
+        gear.tint = Theme.onGlass
 
         let layout = NSCollectionViewFlowLayout()
         layout.scrollDirection = .horizontal
         layout.itemSize = NSSize(width: CardView.size.width, height: CardView.size.height)
-        layout.minimumLineSpacing = 8
+        layout.minimumLineSpacing = 14
         layout.sectionInset = NSEdgeInsets(top: 2, left: 20, bottom: 14, right: 20)
         cards.collectionViewLayout = layout
         cards.dataSource = self
@@ -202,7 +204,8 @@ final class MainPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollec
 
         emptyTitle.font = .systemFont(ofSize: 15, weight: .semibold)
         emptyHint.font = .systemFont(ofSize: 13)
-        emptyHint.textColor = Theme.mute
+        emptyHint.textColor = Theme.onGlass
+        emptyTitle.textColor = Theme.ink
         empty.orientation = .vertical
         empty.spacing = 4
         let mascot = NSImageView(image: Octopus.image(84))
@@ -221,7 +224,7 @@ final class MainPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollec
             lens.leadingAnchor.constraint(equalTo: find.leadingAnchor),
             search.leadingAnchor.constraint(equalTo: lens.trailingAnchor),
             search.widthAnchor.constraint(equalToConstant: Self.field - 44),
-            back.leadingAnchor.constraint(equalTo: glass.leadingAnchor, constant: 16),
+            back.leadingAnchor.constraint(equalTo: glass.leadingAnchor, constant: 14),
             back.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
             heading.centerXAnchor.constraint(equalTo: glass.centerXAnchor),
             heading.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
@@ -452,7 +455,7 @@ final class MainPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollec
             PillButton("New group", image: Theme.symbol("plus", 13), icon: NSSize(width: 32, height: 32), radius: 16) {
                 [weak self] _ in self?.name(nil)
             })
-        (views.last as! PillButton).tint = Theme.mute
+        (views.last as! PillButton).tint = Theme.onGlass
         tabs.setViews(views, in: .center)
     }
 
@@ -487,21 +490,19 @@ final class MainPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollec
         let field = NSTextField(string: group?.name ?? "")
         field.placeholderString = "Group name"
         field.font = .systemFont(ofSize: 13, weight: .medium)
-        field.isBordered = false
-        field.focusRingType = .none
-        field.drawsBackground = false
         field.cell?.isScrollable = true
         field.delegate = self
         field.widthAnchor.constraint(equalToConstant: 130).isActive = true
+        let box = pill(field, Theme.hover, radius: 16, height: 32)
         naming = field
         renaming = group
         adding = item
         if let group, let n = groups.firstIndex(of: group) {
             let old = tabs.views[n + 1]
             tabs.removeView(old)
-            tabs.insertView(field, at: n + 1, in: .center)
+            tabs.insertView(box, at: n + 1, in: .center)
         } else {
-            tabs.insertView(field, at: tabs.views.count - 1, in: .center)
+            tabs.insertView(box, at: tabs.views.count - 1, in: .center)
         }
         panel.makeFirstResponder(field)
         (field.currentEditor() as? NSTextView)?.insertionPointColor = Theme.coral

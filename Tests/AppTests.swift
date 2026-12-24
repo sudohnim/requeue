@@ -112,7 +112,7 @@ extension AppTests {
         control("Change shortcut: Open Requeue").performClick(nil)
         control("Open tutorial").performClick(nil)
         let guide = GuideDriver()
-        #expect(panel == nil && guide.texts.contains("Hi, I'm Taco."))
+        #expect(panel == nil && guide.texts.contains("Hi, I’m Taco."))
         guide.press("Show Me")
         guide.press("Continue")
         try await until("the panel comes up") { panel != nil }
@@ -126,7 +126,7 @@ extension AppTests {
         #expect(overlay != nil)
         overlay?.contentView?.cancelOperation(nil)
         let guide = launch(["REQUEUE_OPEN": "guide3"])
-        #expect(GuideDriver().texts.contains("Copy what you can't select"))
+        #expect(GuideDriver().texts.contains("Copy what you can’t select"))
         withExtendedLifetime((settings, capture, guide)) {}
     }
 
@@ -224,7 +224,7 @@ extension AppTests {
         #expect(!empty.accessibilityPerformPress() || empty.item == nil)
     }
 
-    @Test func aLongGroupNameLeavesTheTime() {
+    @Test func aLongGroupNameGetsShorter() {
         func header(_ name: String, named: Bool = true) -> Data {
             let card = CardView(frame: NSRect(origin: .zero, size: CardView.size))
             card.group = Group(id: 1, name: name, color: "#0A6CFF")

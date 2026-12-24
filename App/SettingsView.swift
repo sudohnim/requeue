@@ -31,7 +31,7 @@ final class ShortcutButton: NSButton {
     private let font14 = NSFont.systemFont(ofSize: 12, weight: .medium)
     private var parts: [String] { active ? ["Type a shortcut"] : shortcut.keys }
     private func width(_ s: String) -> CGFloat {
-        max(22, ceil((s as NSString).size(withAttributes: [.font: font14]).width) + 12)
+        max(s.count == 1 ? 24 : 34, ceil((s as NSString).size(withAttributes: [.font: font14]).width) + 12)
     }
     override var intrinsicContentSize: NSSize {
         NSSize(width: parts.map(width).reduce(0, +) + CGFloat(parts.count - 1) * 4, height: 22)
@@ -75,7 +75,7 @@ final class ShortcutButton: NSButton {
             let size = (part as NSString).size(withAttributes: [.font: font14])
             (part as NSString).draw(
                 at: NSPoint(x: box.midX - size.width / 2, y: box.midY - size.height / 2),
-                withAttributes: [.font: font14, .foregroundColor: active ? Theme.coral : Theme.ink])
+                withAttributes: [.font: font14, .foregroundColor: active ? Theme.alert : Theme.ink])
             x = box.maxX + 4
         }
     }
@@ -109,8 +109,8 @@ final class RowGroup: NSView {
         scroll.translatesAutoresizingMaskIntoConstraints = false
         addSubview(scroll)
         NSLayoutConstraint.activate([
-            scroll.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
-            scroll.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
+            scroll.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 18),
+            scroll.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -18),
             scroll.topAnchor.constraint(equalTo: topAnchor),
             scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
             scroll.heightAnchor.constraint(equalToConstant: CGFloat(min(rows.count, 4) * 49 - 1)),
@@ -121,6 +121,7 @@ final class RowGroup: NSView {
         for (n, (label, control)) in rows.enumerated() {
             let title = NSTextField(labelWithString: label)
             title.font = .systemFont(ofSize: 13)
+            title.textColor = Theme.ink
             titles.append(title)
             title.lineBreakMode = .byTruncatingTail
             title.setContentCompressionResistancePriority(truncates ? .defaultLow : .required, for: .horizontal)
@@ -143,7 +144,7 @@ final class RowGroup: NSView {
     required init?(coder: NSCoder) { nil }
 
     override func updateLayer() {
-        layer?.cornerRadius = 12
+        layer?.cornerRadius = 18
         layer?.backgroundColor = Theme.card.cgColor
         layer?.borderWidth = 1
         layer?.borderColor = Theme.cardEdge.cgColor
@@ -263,7 +264,7 @@ final class SettingsView: NSStackView {
             self.askToDelete(false)
         }
         all.attributedTitle = NSAttributedString(
-            string: all.title, attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: Theme.coral])
+            string: all.title, attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: Theme.alert])
         delete.setViews([BlockButton("Cancel") { [weak self] _ in self?.askToDelete(false) }, all], in: .trailing)
     }
 
