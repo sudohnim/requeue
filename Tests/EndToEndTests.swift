@@ -72,7 +72,9 @@ extension AppTests {
         try await until("the app puts the first copy back") {
             Preferences.board.string(forType: .string) == "first copy" && app.find("Search") == nil
         }
-        #expect(try Store(directory: home).items().map(\.body) == ["first copy", "second copy"])
+        try await until("the pasted item is first") {
+            try Store(directory: home).items().map(\.body) == ["first copy", "second copy"]
+        }
         app.quit()
 
         let again = try RunningApp(home: home, open: "settings")

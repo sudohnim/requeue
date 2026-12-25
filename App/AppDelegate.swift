@@ -135,7 +135,10 @@ import RequeueCore
         }
     }
 
-    @objc private func openMain() { main.toggle(isLocked ? .plan : nil) }
+    @objc private func openMain() {
+        watcher.check()
+        main.toggle(isLocked ? .plan : nil)
+    }
 
     /// Never visible, but text fields need it for Cmd+C, Cmd+V, Cmd+A and Cmd+Z.
     private func editMenu() -> NSMenu {

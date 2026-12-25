@@ -9,6 +9,7 @@ enum Paster {
         do { try store.write(item, to: Preferences.board, plain: plain) } catch {
             return System.report("the item was not copied", error)
         }
+        raise(item, in: store)
         Analytics.count(Preferences.pastes ? "pasted" : "copied")
         guard Preferences.pastes else { return }
         guard System.canPaste() else {
@@ -16,6 +17,13 @@ enum Paster {
             return
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) { System.typePaste() }
+    }
+
+    /// The search index of a long text needs up to 0.4 s, so the paste does not wait for it.
+    static func raise(_ item: Item, in store: Store) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            do { try store.touch(item.id) } catch { System.report("the item was not moved", error) }
+        }
     }
 
     static func ask() {

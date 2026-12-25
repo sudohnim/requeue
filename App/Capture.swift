@@ -20,6 +20,7 @@ private final class OverlayPanel: NSPanel {
 private final class SelectionView: NSView {
     var done: ((NSRect) -> Void)?
     var cancel: (() -> Void)?
+    var began: (() -> Void)?
     var changed: (() -> Void)?
     private(set) var selection = NSRect.zero
     private let dim = CAShapeLayer()
@@ -52,7 +53,10 @@ private final class SelectionView: NSView {
     override func cancelOperation(_ sender: Any?) { cancel?() }
     override func keyDown(with event: NSEvent) { if event.keyCode == 53 { cancel?() } }
 
-    override func mouseDown(with event: NSEvent) { start = convert(event.locationInWindow, from: nil) }
+    override func mouseDown(with event: NSEvent) {
+        start = convert(event.locationInWindow, from: nil)
+        began?()
+    }
 
     override func mouseDragged(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
@@ -150,6 +154,7 @@ final class Capture {
     private var timer: Timer?
     private var run = 0
     private var content: Task<SCShareableContent, Error>?
+    private var picture: Task<CGImage, Error>?
 
     private struct Shot {
         let image: CGImage
@@ -172,6 +177,7 @@ final class Capture {
             let view = SelectionView(frame: NSRect(origin: .zero, size: screen.frame.size))
             view.cancel = { [weak self] in self?.dismiss() }
             view.done = { [weak self, unowned panel, unowned view] in self?.take($0, on: screen, panel, view) }
+            view.began = { [weak self] in self?.shoot(screen) }
             view.changed = { [weak self, unowned view] in self?.preview(view, screen) }
             panel.contentView = view
             panel.orderFrontRegardless()
@@ -198,6 +204,7 @@ final class Capture {
         for panel in overlays + [bar].compactMap({ $0 }) { panel.orderOut(nil) }
         overlays = []
         content = nil
+        picture = nil
         bar = nil
         icons = nil
         latest?.task.cancel()
@@ -236,13 +243,13 @@ final class Capture {
             System.report("the capture failed", CaptureError.tooSlow)
             self.dismiss()
         }
-        let read = read(rect, screen)
         Task { @MainActor in
             do {
-                let shot = try await read.value
+                if Preferences.captures == .image { return try await takePicture(rect, screen, view) }
+                let shot = try await read(rect, screen).value
                 if Preferences.home != nil { fputs("capture: \(ContinuousClock.now - start)\n", stderr) }
                 guard id == run else { return }
-                try show(shot, screen, view)
+                try await show(shot, view)
             } catch {
                 guard id == run else { return }
                 System.report("the capture failed", error)
@@ -251,16 +258,54 @@ final class Capture {
         }
     }
 
+    /// The picture does not wait for the text.
+    @MainActor private func takePicture(_ area: NSRect, _ screen: NSScreen, _ view: SelectionView) async throws {
+        let id = run, image = try await image(area, screen)
+        guard id == run else { return }
+        mark(.image, hasText: nil, view)
+        let item = try await keepImage(image)
+        Analytics.count("image_captured")
+        guard id == run else { return }
+        result = (Shot(image: image, reading: Reading(lines: [])), [item])
+        bar?.ignoresMouseEvents = false
+        watch()
+        let shot = Shot(image: image, reading: (try? await Reader.read(image)) ?? Reading(lines: []))
+        guard id == run else { return }
+        result = (shot, [item])
+        mark(.image, hasText: shot.hasText, view)
+    }
+
     /// The preview and the result share one read of the same area.
     private func read(_ area: NSRect, _ screen: NSScreen) -> Task<Shot, Error> {
         if let latest, latest.area == area { return latest.task }
         let task = Task { @MainActor in
             try Task.checkCancellation()
-            let image = try await shoot(area, screen)
+            let image = try await image(area, screen)
             return Shot(image: image, reading: try await Reader.read(image))
         }
         latest = (area, task)
         return task
+    }
+
+    /// One picture serves the whole drag, because macOS needs 50 ms for each picture.
+    @discardableResult private func shoot(_ screen: NSScreen) -> Task<CGImage, Error> {
+        let task = Task { @MainActor in try await screenshot(screen) }
+        picture = task
+        return task
+    }
+
+    @MainActor private func image(_ area: NSRect, _ screen: NSScreen) async throws -> CGImage {
+        let scale = screen.backingScaleFactor, whole: CGImage
+        do { whole = try await (picture ?? shoot(screen)).value } catch {
+            // The next read tries again.
+            picture = nil
+            throw error
+        }
+        let part = CGRect(x: area.minX, y: screen.frame.height - area.maxY, width: area.width, height: area.height)
+        guard let image = whole.cropping(to: part.applying(.init(scaleX: scale, y: scale))) else {
+            throw CaptureError.noDisplay
+        }
+        return image
     }
 
     /// Shows the bar and lights up the text while the person drags. One read runs at a time.
@@ -290,12 +335,17 @@ final class Capture {
         mark(shot.hasText ? Preferences.captures : .image, hasText: shot.hasText, view)
     }
 
-    /// Shows in the bar what the capture keeps.
-    private func mark(_ kept: Captures, hasText: Bool, _ view: SelectionView) {
+    /// Shows in the bar what the capture keeps. `hasText` is nil until the text is read.
+    private func mark(_ kept: Captures, hasText: Bool?, _ view: SelectionView) {
         guard let icons else { return }
-        icons.text.isEnabled = hasText
+        icons.text.isEnabled = hasText == true
         icons.text.selected = kept != .image
-        icons.text.label = !hasText ? "No text" : kept == .image ? "Copy as text" : "Text copied"
+        icons.text.label =
+            switch hasText {
+            case nil: "Reading text"
+            case false?: "No text"
+            default: kept == .image ? "Copy as text" : "Text copied"
+            }
         icons.picture.selected = kept != .text
         icons.picture.label = kept == .image ? "Image copied" : "Copy as image"
         view.outline(kept == .text ? .white : Theme.coral)
@@ -305,8 +355,8 @@ final class Capture {
         try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
     }
 
-    private func shoot(_ rect: NSRect, _ screen: NSScreen) async throws -> CGImage {
-        if let picture = System.picture { return try await picture(rect, screen) }
+    private func screenshot(_ screen: NSScreen) async throws -> CGImage {
+        if let picture = System.picture { return try await picture(screen) }
         func own(_ content: SCShareableContent) -> [SCRunningApplication] {
             content.applications.filter { $0.processID == getpid() }
         }
@@ -325,10 +375,8 @@ final class Capture {
         let guide = content.windows.filter { $0.owningApplication?.processID == getpid() && $0.windowLayer == 0 }
         let filter = SCContentFilter(display: display, excludingApplications: own(content), exceptingWindows: guide)
         let config = SCStreamConfiguration()
-        config.sourceRect = CGRect(
-            x: rect.minX, y: screen.frame.height - rect.maxY, width: rect.width, height: rect.height)
-        config.width = Int(rect.width * screen.backingScaleFactor)
-        config.height = Int(rect.height * screen.backingScaleFactor)
+        config.width = Int(screen.frame.width * screen.backingScaleFactor)
+        config.height = Int(screen.frame.height * screen.backingScaleFactor)
         config.showsCursor = false
         return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
     }
@@ -337,15 +385,16 @@ final class Capture {
 
     // MARK: Result
 
-    private func show(_ shot: Shot, _ screen: NSScreen, _ view: SelectionView) throws {
-        let kept = shot.hasText ? Preferences.captures : .image
+    @MainActor private func show(_ shot: Shot, _ view: SelectionView) async throws {
+        let kept = shot.hasText ? Preferences.captures : .image, id = run
+        if shot.hasText { light(shot, view.selection, view) } else { mark(kept, hasText: false, view) }
         // The text comes last, so that it is on the pasteboard when both stay.
-        let picture = kept == .text ? nil : try keepImage(shot.image)
+        let picture = kept == .text ? nil : try await keepImage(shot.image)
         let text = kept == .image ? nil : try keep(.text(shot.reading.text, app: "Screen"))
         if picture != nil { Analytics.count("image_captured") }
         if text != nil { Analytics.count("text_captured") }
+        guard id == run else { return }
         result = (shot, [picture, text].compactMap { $0 })
-        if text != nil { light(shot, view.selection, view) } else { mark(kept, hasText: shot.hasText, view) }
         bar?.ignoresMouseEvents = false
         watch()
     }
@@ -356,8 +405,12 @@ final class Capture {
         dismiss()
         CATransaction.flush()
         guard result.items.last?.kind == .image ? form == .text : form == .image else { return }
-        _ = attempt {
-            try form == .text ? keep(.text(result.shot.reading.text, app: "Screen")) : keepImage(result.shot.image)
+        if form == .text {
+            _ = attempt { try keep(.text(result.shot.reading.text, app: "Screen")) }
+            return
+        }
+        Task { @MainActor in
+            do { _ = try await keepImage(result.shot.image) } catch { System.report("the item was not stored", error) }
         }
     }
 
@@ -427,16 +480,28 @@ final class Capture {
     }
 
     private func keep(_ clip: Clip) throws -> Item {
-        try store.add(clip)
-        let item = try store.items(limit: 1)[0]
-        try store.write(item, to: Preferences.board)
-        return try store.items(limit: 1)[0]
+        try copy(store.add(clip))
     }
 
-    private func keepImage(_ image: CGImage) throws -> Item {
-        // The store refuses empty data.
-        let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) ?? Data()
-        return try keep(Clip(kind: .image, body: "", app: "Screen", image: data))
+    private func copy(_ id: Int64) throws -> Item {
+        let item = try store.items(before: id + 1, limit: 1)[0]
+        try store.write(item, to: Preferences.board)
+        return item
+    }
+
+    /// The PNG of a full screen takes 0.2 s. With a lower priority, it can take 1 s.
+    @MainActor private func keepImage(_ image: CGImage) async throws -> Item {
+        let id = try await withCheckedThrowingContinuation { done in
+            DispatchQueue.global(qos: .userInteractive).async { [store] in
+                done.resume(
+                    with: Result {
+                        // The store refuses empty data.
+                        let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+                        return try store.add(Clip(kind: .image, body: "", app: "Screen", image: png ?? Data()))
+                    })
+            }
+        }
+        return try copy(id)
     }
 
     private var choosing = false

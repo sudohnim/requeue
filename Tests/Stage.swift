@@ -56,7 +56,7 @@ import Testing
         System.canPaste = { true }
         System.canCapture = { true }
         System.reducesMotion = { false }
-        System.picture = { _, _ in picture("Hello from the screen") }
+        System.picture = { screenshot("Hello from the screen", $0) }
         System.askForPaste = { [unowned self] in asked.append("paste") }
         System.typePaste = { [unowned self] in asked.append("type") }
         System.askForCapture = { [unowned self] in asked.append("capture"); return false }
@@ -111,6 +111,24 @@ func picture(_ text: String, dark: Bool = false) -> CGImage {
         return true
     }
     return image.cgImage(forProposedRect: nil, context: nil, hints: nil)!
+}
+
+/// A full screen with a line of text at (215, 340), inside the areas that the tests select.
+func screenshot(_ text: String, _ screen: NSScreen, dark: Bool = false) -> CGImage {
+    let scale = screen.backingScaleFactor, size = screen.frame.size
+    let context = CGContext(
+        data: nil, width: Int(size.width * scale), height: Int(size.height * scale), bitsPerComponent: 8,
+        bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    context.scaleBy(x: scale, y: scale)
+    context.setFillColor(dark ? .black : .white)
+    context.fill(CGRect(origin: .zero, size: size))
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+    (text as NSString).draw(
+        at: NSPoint(x: 215, y: 340),
+        withAttributes: [.font: NSFont.systemFont(ofSize: 15), .foregroundColor: dark ? NSColor.white : .black])
+    NSGraphicsContext.restoreGraphicsState()
+    return context.makeImage()!
 }
 
 extension NSView {

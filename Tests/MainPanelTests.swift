@@ -184,6 +184,14 @@ extension AppTests {
         #expect(Preferences.board.string(forType: .string) == "one")
     }
 
+    @Test func aFileCardGetsItsIconAfterThePanelOpens() async throws {
+        try store.add(Clip(kind: .file, body: "/etc/hosts", app: "Finder"))
+        let s = try openPanel()
+        #expect(s.cards[0].thumbnail == nil)
+        try await until("the icon shows") { s.cards[0].thumbnail != nil }
+        s.main.close()
+    }
+
     @Test func pasteReportsAMissingImage() throws {
         try store.add(Clip(kind: .image, body: "", app: "", image: png()))
         let item = try store.items()[0]
@@ -200,6 +208,7 @@ extension AppTests {
         try await until("the card goes away") { s.titles == ["two", "one"] }
         s.command("2")
         #expect(Preferences.board.string(forType: .string) == "one")
+        try await until("the pasted item is first") { try self.store.items().first?.body == "one" }
         s.main.open()
         s.command("9")
         s.main.open()

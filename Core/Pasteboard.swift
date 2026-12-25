@@ -60,7 +60,6 @@ extension Store {
             }
         }
         board.setData(Data(), forType: requeueType)
-        try touch(item.id)
     }
 }
 

@@ -9,6 +9,7 @@ public struct Line: Sendable {
 
 public struct Reading: Sendable {
     public let lines: [Line]
+    public init(lines: [Line]) { self.lines = lines }
     public var text: String { lines.map(\.text).joined(separator: "\n") }
 }
 

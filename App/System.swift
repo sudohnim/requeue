@@ -26,8 +26,8 @@ enum System {
 
     static var canCapture: () -> Bool = CGPreflightScreenCaptureAccess
     static var askForCapture: () -> Bool = CGRequestScreenCaptureAccess
-    /// When this is set, it replaces the screenshot of the selected area.
-    static var picture: ((NSRect, NSScreen) async throws -> CGImage)?
+    /// When this is set, it replaces the screenshot of the screen.
+    static var picture: ((NSScreen) async throws -> CGImage)?
 
     static var opensAtLogin: () -> Bool = { SMAppService.mainApp.status == .enabled }
     static var setOpensAtLogin: (Bool) throws -> Void = {

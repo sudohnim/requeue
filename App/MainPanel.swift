@@ -414,10 +414,21 @@ final class MainPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollec
         }
     }
 
+    /// What the tabs show now. It is nil while a name field replaces a tab.
+    private var shown: (groups: [Group], account: Bool)?
+
     private func reloadTabs() {
         guard naming == nil else { return }
         groups = load({ try store.groups() }, or: [])
         if case .group(let id) = filter, !groups.contains(where: { $0.id == id }) { filter = .all }
+        let account = Preferences.account != nil
+        if let shown, shown == (groups, account) {
+            for (tab, value) in zip(tabs.views, [.all] + groups.map { Filter.group($0.id) }) {
+                (tab as! PillButton).selected = filter == value
+            }
+            return
+        }
+        shown = (groups, account)
         var views: [NSView] = [tab("Clipboard", .all)]
         for group in groups {
             let button = tab(group.name, .group(group.id), Theme.dot(group.color))
@@ -442,7 +453,7 @@ final class MainPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollec
             menu.addItem(row)
             menu.addItem(.separator())
             menu.addItem(ActionItem("Rename…") { [weak self] in self?.name(group) })
-            if Preferences.account != nil {
+            if account {
                 menu.addItem(ActionItem("Sync on All Macs", on: group.syncs) { [weak self] in
                     self?.change { try self?.store.setSyncs(group.id, !group.syncs) }
                 })
@@ -487,6 +498,7 @@ final class MainPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollec
 
     private func name(_ group: Group?, adding item: Item? = nil) {
         endNaming()
+        shown = nil
         let field = NSTextField(string: group?.name ?? "")
         field.placeholderString = "Group name"
         field.font = .systemFont(ofSize: 13, weight: .medium)
@@ -604,7 +616,10 @@ final class MainPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollec
     private func copyItem() {
         guard let item = current else { return }
         Analytics.count("copied")
-        close { [self] in change { try store.write(item, to: Preferences.board) } }
+        close { [self] in
+            change { try store.write(item, to: Preferences.board) }
+            Paster.raise(item, in: store)
+        }
     }
 
     private func delete() {
@@ -713,7 +728,11 @@ final class MainPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollec
         card.select = { [weak self] in self?.select(path.item) }
         card.paste = { [weak self] in self?.paste() }
         card.contextMenu = { [weak self] in self?.menu(for: item) }
-        if let blob = item.blob { loadThumbnail(blob, into: card) }
+        if let blob = item.blob {
+            load(blob, into: card) { [store] in Self.picture(store.thumbnail(blob)) }
+        } else if item.kind == .file, let path = item.body.split(separator: "\n").first.map(String.init) {
+            load(path, into: card) { Self.icon(path) }
+        }
         return cell
     }
 
@@ -732,19 +751,31 @@ final class MainPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollec
         }
     }
 
-    private func loadThumbnail(_ blob: String, into card: CardView) {
-        if let image = thumbnails.object(forKey: blob as NSString) {
+    /// Loads a picture or a file icon away from the main thread. The first icon can take 0.3 s.
+    private func load(_ key: String, into card: CardView, _ make: @escaping () -> CGImage?) {
+        if let image = thumbnails.object(forKey: key as NSString) {
             card.thumbnail = image
             return
         }
-        let url = store.thumbnail(blob)
+        let id = card.item?.id
         DispatchQueue.global(qos: .userInitiated).async { [weak self, weak card] in
-            guard let data = try? Data(contentsOf: url), let image = NSImage(data: data) else { return }
+            guard let picture = make() else { return }
             DispatchQueue.main.async {
                 guard let self, self.panel.isVisible else { return }
-                self.thumbnails.setObject(image, forKey: blob as NSString)
-                if card?.item?.blob == blob { card?.thumbnail = image }
+                let image = NSImage(cgImage: picture, size: .zero)
+                self.thumbnails.setObject(image, forKey: key as NSString)
+                if card?.item?.id == id { card?.thumbnail = image }
             }
         }
+    }
+
+    private static func picture(_ url: URL) -> CGImage? {
+        let now = [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
+        return CGImageSourceCreateWithURL(url as CFURL, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, now) }
+    }
+
+    private static func icon(_ path: String) -> CGImage? {
+        var box = NSRect(x: 0, y: 0, width: 112, height: 112)
+        return NSWorkspace.shared.icon(forFile: path).cgImage(forProposedRect: &box, context: nil, hints: nil)
     }
 }

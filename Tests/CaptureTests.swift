@@ -85,7 +85,7 @@ extension AppTests {
         let capture = try await capture()
         icon("Copy as image").performClick(nil)
         #expect(overlays.isEmpty)
-        #expect(Preferences.board.data(forType: .png) != nil)
+        try await until("the picture is copied") { Preferences.board.data(forType: .png) != nil }
         #expect(try store.items().map(\.kind) == [.image, .text])
         capture.dismiss()
     }
@@ -132,7 +132,7 @@ extension AppTests {
     }
 
     @Test func pictureWithoutTextIsCopiedAsAnImage() async throws {
-        System.picture = { _, _ in picture("") }
+        System.picture = { screenshot("", $0) }
         let capture = try await capture()
         #expect(icons.map(\.label) == ["No text", "Image copied", "Add to group"])
         #expect(!icon("No text").isEnabled)
@@ -144,8 +144,8 @@ extension AppTests {
 
     @Test func darkPicturesAndReducedMotionWorkNearTheScreenEdge() async throws {
         System.reducesMotion = { true }
-        System.picture = { _, _ in picture("White on black", dark: true) }
-        let capture = try await capture(NSRect(x: 0, y: 0, width: 300, height: NSScreen.screens[0].frame.height))
+        System.picture = { screenshot("White on black", $0, dark: true) }
+        let capture = try await capture(NSRect(x: 0, y: 0, width: 400, height: NSScreen.screens[0].frame.height))
         #expect(Preferences.board.string(forType: .string) == "White on black")
         #expect(bar!.frame.minY >= NSScreen.screens[0].frame.minY)
         icon("Text copied").mouseEntered(with: click(.mouseMoved, .zero))
@@ -156,6 +156,8 @@ extension AppTests {
     @Test func aCaptureCanKeepTheImage() async throws {
         Preferences.captures = .image
         let capture = try await capture()
+        #expect(Preferences.board.data(forType: .png) != nil)
+        try await until("the text is read", 60) { self.icons[0].label == "Copy as text" }
         #expect(icons.map(\.label) == ["Copy as text", "Image copied", "Add to group"])
         #expect(icons.map(\.selected) == [false, true, false])
         #expect(try store.items().map(\.kind) == [.image])
@@ -179,10 +181,10 @@ extension AppTests {
     }
 
     @Test func theTextLightsUpDuringTheDrag() async throws {
-        var areas: [NSRect] = []
-        System.picture = { area, _ in
-            areas.append(area)
-            return picture("Hello from the screen")
+        var pictures = 0
+        System.picture = { screen in
+            pictures += 1
+            return screenshot("Hello from the screen", screen)
         }
         let capture = Capture(store: store)
         capture.begin()
@@ -192,12 +194,12 @@ extension AppTests {
         view.mouseDragged(with: click(.leftMouseDragged, NSPoint(x: 400, y: 300)))
         #expect(bar != nil && bar!.ignoresMouseEvents, "the bar shows before the button goes up")
         view.mouseDragged(with: click(.leftMouseDragged, NSPoint(x: 500, y: 280)))
-        try await until("both areas are read", 60) { areas.count == 2 && marks.count == 1 }
+        try await until("the text lights up", 60) { marks.count == 1 }
         #expect(try store.items().isEmpty)
         try await Task.sleep(for: .milliseconds(500))
         view.mouseUp(with: click(.leftMouseUp, NSPoint(x: 500, y: 280)))
         try await until("the result shows") { self.bar?.ignoresMouseEvents == false }
-        #expect(areas.count == 2, "the result uses the last read")
+        #expect(pictures == 1, "one picture serves the whole drag")
         #expect(try store.items().map(\.title) == ["Hello from the screen"])
         capture.dismiss()
 
@@ -213,10 +215,10 @@ extension AppTests {
     @Test func aFailedPreviewDoesNotStopTheCapture() async throws {
         struct Broken: Error {}
         var tries = 0
-        System.picture = { _, _ in
+        System.picture = { screen in
             tries += 1
             if tries == 1 { throw Broken() }
-            return picture("Hello from the screen")
+            return screenshot("Hello from the screen", screen)
         }
         let capture = Capture(store: store)
         capture.begin()
@@ -233,7 +235,7 @@ extension AppTests {
 
     @Test func aFailedPictureClosesTheCapture() async throws {
         struct Broken: Error {}
-        System.picture = { _, _ in throw Broken() }
+        System.picture = { _ in throw Broken() }
         let capture = Capture(store: store)
         capture.begin(selecting: area)
         #expect(!overlays.isEmpty)
@@ -243,9 +245,9 @@ extension AppTests {
 
     @Test func aSlowCaptureClosesAndCopiesNothing() async throws {
         Capture.patience = 0.3
-        System.picture = { _, _ in
+        System.picture = { screen in
             try await Task.sleep(for: .milliseconds(800))
-            return picture("Too late")
+            return screenshot("Too late", screen)
         }
         let capture = Capture(store: store)
         capture.begin(selecting: area)
@@ -258,10 +260,10 @@ extension AppTests {
 
     @Test func aDismissedCaptureCopiesNothing() async throws {
         var taken = false
-        System.picture = { _, _ in
+        System.picture = { screen in
             taken = true
             try await Task.sleep(for: .milliseconds(200))
-            return picture("Too late")
+            return screenshot("Too late", screen)
         }
         let capture = Capture(store: store)
         capture.begin(selecting: area)
@@ -294,9 +296,9 @@ extension AppTests {
         #expect(overlays.isEmpty)
 
         capture.begin()
-        view.mouseDown(with: click(.leftMouseDown, NSPoint(x: 400, y: 400)))
-        view.mouseDragged(with: click(.leftMouseDragged, NSPoint(x: 330, y: 300)))
-        view.mouseUp(with: click(.leftMouseUp, NSPoint(x: 330, y: 300)))
+        view.mouseDown(with: click(.leftMouseDown, NSPoint(x: 500, y: 400)))
+        view.mouseDragged(with: click(.leftMouseDragged, NSPoint(x: 200, y: 300)))
+        view.mouseUp(with: click(.leftMouseUp, NSPoint(x: 200, y: 300)))
         try await until("the result shows", 60) { self.bar?.ignoresMouseEvents == false }
         #expect(Preferences.board.string(forType: .string) == "Hello from the screen")
         capture.dismiss()

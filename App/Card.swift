@@ -133,10 +133,10 @@ final class CardView: NSView {
                 item.title, NSRect(x: inset.minX, y: inset.minY + 22, width: inset.width, height: inset.height - 22),
                 .systemFont(ofSize: 14, weight: .semibold), Theme.ink, spacing: 3, lines: true)
         case .file:
-            let path = item.body.split(separator: "\n").first.map(String.init) ?? ""
             let icon: CGFloat = 56, top = content.minY + 16
-            NSWorkspace.shared.icon(forFile: path).draw(
-                in: NSRect(x: content.midX - icon / 2, y: top, width: icon, height: icon))
+            thumbnail?.draw(
+                in: NSRect(x: content.midX - icon / 2, y: top, width: icon, height: icon),
+                from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
             text(
                 item.title, NSRect(x: inset.minX, y: top + icon + 8, width: inset.width, height: 40),
                 .systemFont(ofSize: 14, weight: .medium), Theme.ink, lines: true, align: .center)
@@ -186,9 +186,7 @@ final class CardView: NSView {
         color.setFill()
         band.fill()
 
-        let mark = Theme.symbol(item.kind.symbol, 60, .semibold, in: ink)
-        let scale = 56 / max(mark.size.width, mark.size.height)
-        let size = NSSize(width: mark.size.width * scale, height: mark.size.height * scale)
+        let mark = Self.mark(item.kind, ink), size = mark.size
         NSGraphicsContext.saveGraphicsState()
         band.clip()
         let turn = NSAffineTransform()
@@ -208,6 +206,22 @@ final class CardView: NSView {
         text(
             group.name, NSRect(x: line.minX + left, y: line.minY + 1, width: line.width - left, height: 16),
             .systemFont(ofSize: 13, weight: .medium), ink)
+    }
+
+    private static var marks: [String: NSImage] = [:]
+
+    /// A symbol takes as long to draw as the rest of the card, so this keeps a bitmap of it.
+    private static func mark(_ kind: Kind, _ ink: NSColor) -> NSImage {
+        let key = "\(kind) \(ink)"
+        if let mark = marks[key] { return mark }
+        let symbol = Theme.symbol(kind.symbol, 60, .semibold, in: ink)
+        let scale = 56 / max(symbol.size.width, symbol.size.height)
+        let size = NSSize(width: symbol.size.width * scale, height: symbol.size.height * scale)
+        var box = NSRect(x: 0, y: 0, width: size.width * 2, height: size.height * 2)
+        let bitmap = symbol.cgImage(forProposedRect: &box, context: nil, hints: nil)
+        let mark = bitmap.map { NSImage(cgImage: $0, size: size) } ?? symbol
+        marks[key] = mark
+        return mark
     }
 
     private static func width(_ s: String, _ font: NSFont) -> CGFloat {

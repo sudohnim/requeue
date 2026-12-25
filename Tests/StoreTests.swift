@@ -116,7 +116,7 @@ func classifies(text: String, kind: Kind) {
     watcher.check()
     #expect(board.string(forType: .string) == "hello")
     try await Task.sleep(for: .milliseconds(300))
-    #expect(try store.items().map(\.body) == ["hello", "slow app"])
+    #expect(try store.items().map(\.body) == ["slow app", "hello"], "the watcher skips the copy of the app itself")
 }
 
 @Test func imagesAndFilesRoundTrip() throws {

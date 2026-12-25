@@ -158,6 +158,7 @@ A new macOS call that prompts, blocks or leaves the app goes in `App/System.swif
 
 Wait for a result with `until`, not with a fixed sleep.
 Use a fixed sleep only to show that something does not happen.
+`System.picture` stands for a full screen, because a capture takes one picture for each drag and cuts each area from it.
 The tests open windows on the screen for about 30 seconds.
 
 ## Performance limits
@@ -172,6 +173,8 @@ Measure a release build before you finish a change that can affect these:
 | Search in 100,000 items | 20 ms |
 | Text recognition | 300 ms |
 | App size | 10 MB |
+
+Do not cancel a text read that runs: the next read then takes twice as long.
 
 ## Design rules
 
