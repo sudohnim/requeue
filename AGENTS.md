@@ -13,7 +13,7 @@ Use these words in code, in the interface and in commit messages.
 - **Main panel**: the panel at the bottom of the screen. It shows the history or one page: the settings, sync or the plan.
 - **Card**: the view of one item in the main panel. The header color shows the group, and coral means no group. The mark in the header shows the kind.
 - **Capture**: a selection on the screen that becomes text or an image.
-- **Bar**: the row of icons below a capture.
+- **Bar**: the row of icons below a capture. It shows during the drag and works after it.
 - **Watcher**: the part that sees a new copy and stores it.
 
 - **Guide**: the window that shows a new person each part of the app. The settings open it again, as "Tutorial".

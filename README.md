@@ -67,8 +67,9 @@ In the main panel:
 
 Right-click a group to change its color or name, or to delete it.
 
-After you copy from the screen, move the pointer over the selection.
-Three icons show below it: text, image, and add to group.
+While you select an area of the screen, its text lights up.
+Three icons show below the area: text, image, and add to group.
+Release the button to copy, then click an icon to copy the other form or to add the copy to a group.
 
 ## Settings
 
@@ -77,6 +78,8 @@ Three icons show below it: text, image, and add to group.
 Click the gear in the main panel.
 Requeue deletes items after 30 days, unless they are in a group.
 You can change that time, ignore some apps, stop new copies, stop the usage counts, or delete everything.
+You can also choose if a copy from the screen keeps the text, the image, or both.
+Return pastes a card into the active app. Turn that off to only copy the card.
 
 ## Sync
 

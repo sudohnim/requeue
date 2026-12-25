@@ -52,6 +52,7 @@ import Testing
 
         // The first text read after a new build can take many seconds.
         Capture.patience = 60
+        Capture.linger = 1
         System.canPaste = { true }
         System.canCapture = { true }
         System.reducesMotion = { false }

@@ -614,13 +614,14 @@ final class MainPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSCollec
 
     private func menu(for item: Item) -> NSMenu {
         let menu = NSMenu()
-        menu.addItem(ActionItem("Paste", key: "\r") { [weak self] in self?.paste() })
+        let verb = Preferences.pastes ? "Paste" : "Copy"
+        menu.addItem(ActionItem(verb, key: "\r") { [weak self] in self?.paste() })
         menu.items.last?.keyEquivalentModifierMask = []
         if item.kind != .image, item.kind != .file {
-            menu.addItem(ActionItem("Paste as Plain Text", key: "\r") { [weak self] in self?.paste(plain: true) })
+            menu.addItem(ActionItem("\(verb) as Plain Text", key: "\r") { [weak self] in self?.paste(plain: true) })
             menu.items.last?.keyEquivalentModifierMask = .shift
         }
-        menu.addItem(ActionItem("Copy", key: "c") { [weak self] in self?.copyItem() })
+        if Preferences.pastes { menu.addItem(ActionItem("Copy", key: "c") { [weak self] in self?.copyItem() }) }
         menu.addItem(.separator())
         groupItems(for: item).forEach(menu.addItem)
         menu.addItem(.separator())

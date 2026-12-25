@@ -240,22 +240,6 @@ extension AppTests {
         #expect(header("One", named: false) == header("Two", named: false))
     }
 
-    @Test func theOctopusPeeksFromEachSideWithRoom() {
-        let screen = CGRect(x: 0, y: 0, width: 1000, height: 800)
-        func angles(_ box: CGRect) -> Set<CGFloat> {
-            Set((0..<300).compactMap { _ in
-                guard let (point, angle) = Peek.spot(around: box, in: screen) else { return nil }
-                #expect(box.insetBy(dx: -2, dy: -2).insetBy(dx: -0.01, dy: -0.01).contains(point))
-                return angle
-            })
-        }
-        #expect(angles(CGRect(x: 200, y: 200, width: 400, height: 300)) == [0, .pi / 2, .pi, -.pi / 2])
-        #expect(angles(CGRect(x: 0, y: 0, width: 400, height: 300)) == [0, -.pi / 2])
-        #expect(angles(CGRect(x: 200, y: 200, width: 400, height: 30)) == [0, .pi])
-        #expect(angles(screen) == [0], "with no room outside, it looks out from the lower edge")
-        #expect(angles(CGRect(x: 200, y: 200, width: 30, height: 30)).isEmpty)
-    }
-
     @Test func cardsShowATimeThatFits() {
         let now = Date()
         #expect(CardView.time(now).contains(":"))

@@ -182,11 +182,12 @@ final class Guide: NSObject, NSWindowDelegate, NSTextFieldDelegate {
             set([well(line)])
             line.selectText(nil)
         case .paste:
-            say("Get it back", "Your copies come up from the bottom of the screen.\nPress Return to paste the first one here.")
+            let how = Preferences.pastes ? "Press Return to paste the first one here." : "Press Return to copy the first one, then ⌘V."
+            say("Get it back", "Your copies come up from the bottom of the screen.\n\(how)")
             let line = field("", "Paste here")
             line.placeholderString = "Paste here"
             line.delegate = self
-            allow = System.canPaste() ? nil : BlockButton("Allow Pasting…") { _ in Paster.ask() }
+            allow = System.canPaste() || !Preferences.pastes ? nil : BlockButton("Allow Pasting…") { _ in Paster.ask() }
             let open = shortcut("Open Requeue", Preferences.openShortcut) { Preferences.openShortcut = $0 }
             set([well(line), row("Open them with", open), allow])
             window.makeFirstResponder(line)

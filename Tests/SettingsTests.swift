@@ -63,10 +63,16 @@ extension AppTests {
 
     @Test func settingsChangeTheOptions() throws {
         let s = try openSettings()
-        let keep = s.root.all(NSPopUpButton.self)[0]
+        let keep = s.control("Delete items after") as! NSPopUpButton
         #expect(keep.titleOfSelectedItem == "30 days")
         keep.menu!.performActionForItem(at: 4)
         #expect(Preferences.keepDays == 0)
+        let copies = s.control("Copy from screen as") as! NSPopUpButton
+        #expect(copies.titleOfSelectedItem == "Text")
+        copies.menu!.performActionForItem(at: 2)
+        #expect(Preferences.captures == .both)
+        s.control("Paste into the active app").performClick(nil)
+        #expect(!Preferences.pastes)
         s.control("Save new copies").performClick(nil)
         #expect(!s.saves)
         s.control("Open at login").performClick(nil)
@@ -143,5 +149,26 @@ extension AppTests {
         System.canCapture = { true }
         s.main.open(.settings)
         #expect(s.texts.filter { $0 == "Allowed" }.count == 1)
+    }
+
+    @Test(arguments: [1264, 1424]) func settingsFitASmallScreen(_ width: CGFloat) {
+        Preferences.openShortcut = .open
+        Preferences.captureShortcut = .capture
+        System.canPaste = { false }
+        System.canCapture = { false }
+        let view = SettingsView(
+            store: store, sync: Sync(store: store), saves: true, setSaves: { _ in }, recorder: { _ in }, openSync: {},
+            openPlan: {}, tutorial: {})
+        view.translatesAutoresizingMaskIntoConstraints = false
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: width, height: 260), styleMask: .borderless, backing: .buffered,
+            defer: false)
+        window.isReleasedWhenClosed = false
+        let host = window.contentView!
+        host.addSubview(view)
+        view.centerXAnchor.constraint(equalTo: host.centerXAnchor).isActive = true
+        view.widthAnchor.constraint(lessThanOrEqualTo: host.widthAnchor, constant: -38).isActive = true
+        window.layoutIfNeeded()
+        #expect(window.frame.width == width && view.frame.width <= width - 38)
     }
 }

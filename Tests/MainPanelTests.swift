@@ -161,6 +161,19 @@ extension AppTests {
         try await until("the app types Cmd+V") { self.asked == ["type"] }
     }
 
+    @Test func returnOnlyCopiesWhenPastingIsOff() async throws {
+        Preferences.pastes = false
+        System.canPaste = { false }
+        let s = try openPanel("one", "two")
+        let menu = try #require(s.cards[0].menu(for: click(.rightMouseDown, .zero)))
+        #expect(menu.items.map(\.title) == ["Copy", "Copy as Plain Text", "", "Add to New Group…", "", "Delete"])
+        s.send(#selector(NSResponder.insertNewline(_:)))
+        #expect(s.panel == nil)
+        #expect(Preferences.board.string(forType: .string) == "two")
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(asked.isEmpty)
+    }
+
     @Test func pasteAsksOnceForThePermission() throws {
         System.canPaste = { false }
         let id = try store.add(.text("one", app: ""))

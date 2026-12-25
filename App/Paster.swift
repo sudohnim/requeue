@@ -4,12 +4,13 @@ import RequeueCore
 enum Paster {
     private static var asked = false
 
-    /// Puts the item on the pasteboard, then types Cmd+V into the active app if macOS allows it.
+    /// Puts the item on the pasteboard, then types Cmd+V if the person wants it and macOS allows it.
     static func paste(_ item: Item, from store: Store, plain: Bool) {
         do { try store.write(item, to: Preferences.board, plain: plain) } catch {
             return System.report("the item was not copied", error)
         }
-        Analytics.count("pasted")
+        Analytics.count(Preferences.pastes ? "pasted" : "copied")
+        guard Preferences.pastes else { return }
         guard System.canPaste() else {
             if !asked { ask() }
             return

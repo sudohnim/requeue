@@ -92,7 +92,7 @@ final class RowGroup: NSView {
     override var wantsUpdateLayer: Bool { true }
     private(set) var titles: [NSTextField] = []
 
-    init(_ rows: [(String, NSView)], truncates: Bool = false) {
+    init(_ rows: [(String, NSView)], truncates: Bool = false, slots: Int? = nil) {
         super.init(frame: .zero)
         wantsLayer = true
         let stack = NSStackView()
@@ -113,7 +113,7 @@ final class RowGroup: NSView {
             scroll.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -18),
             scroll.topAnchor.constraint(equalTo: topAnchor),
             scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
-            scroll.heightAnchor.constraint(equalToConstant: CGFloat(min(rows.count, 4) * 49 - 1)),
+            scroll.heightAnchor.constraint(equalToConstant: CGFloat((slots ?? min(rows.count, 4)) * 49 - 1)),
             stack.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
             stack.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
             stack.widthAnchor.constraint(equalTo: scroll.widthAnchor),
@@ -179,20 +179,16 @@ final class SettingsView: NSStackView {
             do { try System.setOpensAtLogin(on) } catch { System.report("the login item did not change", error) }
         }
 
-        let keep = NSPopUpButton()
-        let choices = [(1, "1 day"), (7, "7 days"), (30, "30 days"), (365, "1 year"), (0, "Never")]
-        for (days, name) in choices {
-            keep.menu?.addItem(ActionItem(name) { Preferences.keepDays = days })
-        }
-        keep.selectItem(at: choices.firstIndex { $0.0 == Preferences.keepDays } ?? 2)
-        keep.setAccessibilityLabel("Delete items after")
-        let looks: [(NSAppearance.Name?, String)] = [(nil, "System"), (.aqua, "Light"), (.darkAqua, "Dark")]
-        let look = NSPopUpButton()
-        for (value, name) in looks {
-            look.menu?.addItem(ActionItem(name) { Preferences.appearance = value })
-        }
-        look.selectItem(at: looks.firstIndex { $0.0 == Preferences.appearance } ?? 0)
-        look.setAccessibilityLabel("Appearance")
+        let copies = popUp(
+            "Copy from screen as", [(Captures.text, "Text"), (.image, "Image"), (.both, "Both")],
+            Preferences.captures) { Preferences.captures = $0 }
+        let pastes = Switch("Paste into the active app", on: Preferences.pastes) { Preferences.pastes = $0 }
+        let keep = popUp(
+            "Delete items after", [(1, "1 day"), (7, "7 days"), (30, "30 days"), (365, "1 year"), (0, "Never")],
+            Preferences.keepDays) { Preferences.keepDays = $0 }
+        let look = popUp(
+            "Appearance", [(nil, "System"), (NSAppearance.Name.aqua, "Light"), (.darkAqua, "Dark")],
+            Preferences.appearance) { Preferences.appearance = $0 }
         let app = NSStackView(views: [
             button("Tutorial", "Open tutorial", tutorial), BlockButton("Quit") { _ in System.quit() },
         ])
@@ -204,30 +200,43 @@ final class SettingsView: NSStackView {
 
         let columns = [
             RowGroup([
-                ("Open Requeue", open), ("Copy from screen", capture),
-                ("Save new copies", Switch("Save new copies", on: saves, act: setSaves)), ("Open at login", login),
-            ]),
+                ("Open Requeue", open), ("Copy from screen", capture), ("Copy from screen as", copies),
+                ("Paste into the active app", pastes),
+            ], slots: 4),
             RowGroup([
-                ("Delete items after", keep), ("Ignored apps", ignored), ("Delete all items", delete),
-                ("Sync", account(sync, openSync)),
-            ]),
+                ("Save new copies", Switch("Save new copies", on: saves, act: setSaves)), ("Ignored apps", ignored),
+                ("Delete items after", keep), ("Delete all items", delete),
+            ], slots: 4),
             RowGroup([
-                ("Appearance", look),
-                ("Permissions", permissions()),
+                ("Sync", account(sync, openSync)), ("Permissions", permissions()),
                 ("Share usage data", Switch("Share usage data", on: Preferences.sharesUsage) { Preferences.sharesUsage = $0 }),
-                ("Requeue", app),
-            ]),
+            ], slots: 4),
+            RowGroup([("Appearance", look), ("Open at login", login), ("Requeue", app)], slots: 4),
         ]
-        question = columns[1].titles[2]
+        question = columns[1].titles[3]
         setViews(columns, in: .center)
         for column in columns {
             let width = column.widthAnchor.constraint(equalToConstant: 360)
-            width.priority = .defaultHigh
-            NSLayoutConstraint.activate([width, column.widthAnchor.constraint(equalTo: columns[0].widthAnchor)])
+            // Below the priority of the window size, so that the panel never grows.
+            width.priority = .windowSizeStayPut - 2
+            // On a small screen, a column with long buttons takes more room.
+            let equal = column.widthAnchor.constraint(equalTo: columns[0].widthAnchor)
+            equal.priority = .windowSizeStayPut - 1
+            NSLayoutConstraint.activate([width, equal])
         }
     }
 
     required init?(coder: NSCoder) { nil }
+
+    private func popUp<T: Equatable>(
+        _ label: String, _ choices: [(T, String)], _ now: T, _ save: @escaping (T) -> Void
+    ) -> NSPopUpButton {
+        let button = NSPopUpButton()
+        for (value, name) in choices { button.menu?.addItem(ActionItem(name) { save(value) }) }
+        button.selectItem(at: choices.firstIndex { $0.0 == now } ?? 0)
+        button.setAccessibilityLabel(label)
+        return button
+    }
 
     private func account(_ sync: Sync, _ open: @escaping () -> Void) -> NSView {
         guard sync.look.stage != .signedOut else { return button("Sign In…", "Sign In…", open) }

@@ -54,45 +54,12 @@ final class Peek {
         return layer
     }
 
-    /// Puts the middle of the hands on a point of an edge. The angle turns the octopus away from the edge.
-    func place(_ point: CGPoint, angle: CGFloat = 0) {
+    /// Puts the middle of the hands on a point of an edge.
+    private func place(_ point: CGPoint) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         layer.position = point
-        layer.transform = CATransform3DMakeRotation(angle, 0, 0, 1)
         CATransaction.commit()
-    }
-
-    /// A random place on a side of the box that has room on the screen. The bar needs the right end of the bottom side.
-    static func spot(around box: CGRect, in screen: CGRect, bar: CGFloat = 116) -> (point: CGPoint, angle: CGFloat)? {
-        let out = box.insetBy(dx: -2, dy: -2), rise = size.height - grip, margin = size.width / 2 + 6
-        func along(_ from: CGFloat, _ to: CGFloat) -> CGFloat? {
-            from + margin <= to - margin ? .random(in: from + margin...to - margin) : nil
-        }
-        let x = along(box.minX, box.maxX), low = along(box.minX, box.maxX - bar), y = along(box.minY, box.maxY)
-        let sides: [(CGPoint, CGFloat)?] = [
-            out.maxY + rise <= screen.maxY ? x.map { (CGPoint(x: $0, y: out.maxY), 0) } : nil,
-            out.minX - rise >= screen.minX ? y.map { (CGPoint(x: out.minX, y: $0), .pi / 2) } : nil,
-            out.minY - rise >= screen.minY ? low.map { (CGPoint(x: $0, y: out.minY), .pi) } : nil,
-            out.maxX + rise <= screen.maxX ? y.map { (CGPoint(x: out.maxX, y: $0), -.pi / 2) } : nil,
-        ]
-        // A box as large as the screen has room only inside.
-        return sides.compactMap { $0 }.randomElement() ?? low.map { (CGPoint(x: $0, y: box.minY), 0) }
-    }
-
-    /// It blinks once, and sinks.
-    func play() {
-        let start = CACurrentMediaTime()
-        let still = System.reducesMotion()
-        move(layer, "opacity", still ? [0, 1, 1, 0] : [1, 1, 1, 1], start)
-        guard !still else { return }
-        move(head, "transform.translation.y", [Octopus.edge, 0, 0, Octopus.edge], start)
-        move(hands, "transform.scale.y", [0, 1, 1, 0], start)
-        let blink = CAKeyframeAnimation(keyPath: "transform.scale.y")
-        blink.values = [1, 0.1, 1]
-        blink.duration = 0.18
-        blink.beginTime = start + 0.55
-        eyes.add(blink, forKey: "blink")
     }
 
     /// It climbs up, then walks slowly along the edge and back until `stop`.
@@ -147,18 +114,5 @@ final class Peek {
         loop.timeOffset = offset
         loop.repeatCount = .infinity
         layer.add(loop, forKey: key)
-    }
-
-    private func move(_ layer: CALayer, _ key: String, _ values: [CGFloat], _ start: TimeInterval) {
-        let move = CAKeyframeAnimation(keyPath: key)
-        move.values = values
-        move.keyTimes = [0, 0.2, 0.9, 1]
-        move.timingFunctions = [
-            CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1), .init(name: .linear), .init(name: .easeIn),
-        ]
-        move.duration = 1.2
-        move.beginTime = start
-        move.fillMode = .backwards
-        layer.add(move, forKey: "peek")
     }
 }

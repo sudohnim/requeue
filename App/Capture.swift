@@ -20,11 +20,11 @@ private final class OverlayPanel: NSPanel {
 private final class SelectionView: NSView {
     var done: ((NSRect) -> Void)?
     var cancel: (() -> Void)?
+    var changed: (() -> Void)?
     private(set) var selection = NSRect.zero
     private let dim = CAShapeLayer()
     private let ring = CAShapeLayer()
     private let marks = CALayer()
-    private let mascot = Peek()
     private var start = NSPoint.zero
     private let still = System.reducesMotion()
 
@@ -36,7 +36,8 @@ private final class SelectionView: NSView {
         ring.fillColor = nil
         ring.lineWidth = 2
         ring.strokeColor = .white
-        for layer in [dim, ring, marks, mascot.layer] { self.layer?.addSublayer(layer) }
+        marks.masksToBounds = true
+        for layer in [dim, ring, marks] { self.layer?.addSublayer(layer) }
         update()
         addTrackingArea(
             NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeAlways, .inVisibleRect], owner: self))
@@ -62,11 +63,13 @@ private final class SelectionView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
-        if selection.width >= 6, selection.height >= 6 { done?(selection) } else {
+        if isReadable { done?(selection) } else {
             selection = .zero
             update()
         }
     }
+
+    var isReadable: Bool { selection.width >= 6 && selection.height >= 6 }
 
     func finish(_ rect: NSRect) {
         selection = rect
@@ -85,17 +88,26 @@ private final class SelectionView: NSView {
         let edge = selection.insetBy(dx: -1, dy: -1)
         ring.path = selection.isEmpty ? nil
             : CGPath(roundedRect: edge, cornerWidth: min(5, edge.width / 2), cornerHeight: min(5, edge.height / 2), transform: nil)
+        marks.frame = selection
+        marks.bounds.origin = selection.origin
+        if !isReadable { marks.sublayers = nil }
         CATransaction.commit()
+        changed?()
     }
 
     // MARK: Result
 
-    /// Lights up each line in turn.
-    func light(_ lines: [Line], outlined: Bool) {
+    /// Shows the lines of a read area. The first ones light up in turn.
+    func light(_ lines: [Line], in area: NSRect, outlined: Bool) {
         let step = min(0.05, 0.2 / Double(max(lines.count, 1)))
+        let first = marks.sublayers?.isEmpty ?? true
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        marks.sublayers = nil
         for (n, line) in lines.enumerated() {
             func at(_ p: CGPoint) -> CGPoint {
-                CGPoint(x: selection.minX + p.x * selection.width, y: selection.minY + p.y * selection.height)
+                CGPoint(x: area.minX + p.x * area.width, y: area.minY + p.y * area.height)
             }
             let a = at(line.topLeft), b = at(line.topRight), c = at(line.bottomLeft)
             let angle = atan2(b.y - a.y, b.x - a.x)
@@ -111,6 +123,7 @@ private final class SelectionView: NSView {
                 layer.borderColor = Theme.coralLight.cgColor
             }
             marks.addSublayer(layer)
+            guard first else { continue }
             let grow = CABasicAnimation(keyPath: still ? "opacity" : "transform.scale.x")
             grow.fromValue = still ? 0 : 0.001
             grow.duration = 0.2
@@ -121,16 +134,7 @@ private final class SelectionView: NSView {
         }
     }
 
-    func showImage() {
-        marks.isHidden = true
-        ring.strokeColor = Theme.coral.cgColor
-    }
-
-    func peek() {
-        guard let spot = Peek.spot(around: selection, in: bounds) else { return }
-        mascot.place(spot.point, angle: spot.angle)
-        mascot.play()
-    }
+    func outline(_ color: NSColor) { ring.strokeColor = color.cgColor }
 }
 
 /// Copy from screen: drag, read, copy, and get out of the way.
@@ -138,10 +142,20 @@ final class Capture {
     private let store: Store
     private var overlays: [OverlayPanel] = []
     private var bar: OverlayPanel?
+    private var icons: (text: PillButton, picture: PillButton)?
+    private var latest: (area: NSRect, task: Task<Shot, Error>)?
+    private var isPreviewing = false
+    private var result: (shot: Shot, items: [Item])?
     private let tip = Tip()
     private var timer: Timer?
     private var run = 0
     private var content: Task<SCShareableContent, Error>?
+
+    private struct Shot {
+        let image: CGImage
+        let reading: Reading
+        var hasText: Bool { !reading.lines.isEmpty }
+    }
 
     init(store: Store) { self.store = store }
 
@@ -158,6 +172,7 @@ final class Capture {
             let view = SelectionView(frame: NSRect(origin: .zero, size: screen.frame.size))
             view.cancel = { [weak self] in self?.dismiss() }
             view.done = { [weak self, unowned panel, unowned view] in self?.take($0, on: screen, panel, view) }
+            view.changed = { [weak self, unowned view] in self?.preview(view, screen) }
             panel.contentView = view
             panel.orderFrontRegardless()
             overlays.append(panel)
@@ -184,6 +199,11 @@ final class Capture {
         overlays = []
         content = nil
         bar = nil
+        icons = nil
+        latest?.task.cancel()
+        latest = nil
+        isPreviewing = false
+        result = nil
         tip.hide()
         NSCursor.arrow.set()
         trimMemory()
@@ -212,22 +232,73 @@ final class Capture {
         NSCursor.arrow.set()
         let id = run, start = ContinuousClock.now
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.patience) { [weak self] in
-            guard let self, id == self.run, self.bar == nil else { return }
+            guard let self, id == self.run, self.result == nil else { return }
             System.report("the capture failed", CaptureError.tooSlow)
             self.dismiss()
         }
+        let read = read(rect, screen)
         Task { @MainActor in
             do {
-                let image = try await shoot(rect, screen)
-                let reading = try await Reader.read(image)
+                let shot = try await read.value
                 if Preferences.home != nil { fputs("capture: \(ContinuousClock.now - start)\n", stderr) }
                 guard id == run else { return }
-                try show(reading, image, screen, view)
+                try show(shot, screen, view)
             } catch {
+                guard id == run else { return }
                 System.report("the capture failed", error)
-                if id == run { dismiss() }
+                dismiss()
             }
         }
+    }
+
+    /// The preview and the result share one read of the same area.
+    private func read(_ area: NSRect, _ screen: NSScreen) -> Task<Shot, Error> {
+        if let latest, latest.area == area { return latest.task }
+        let task = Task { @MainActor in
+            try Task.checkCancellation()
+            let image = try await shoot(area, screen)
+            return Shot(image: image, reading: try await Reader.read(image))
+        }
+        latest = (area, task)
+        return task
+    }
+
+    /// Shows the bar and lights up the text while the person drags. One read runs at a time.
+    private func preview(_ view: SelectionView, _ screen: NSScreen) {
+        guard view.isReadable else {
+            bar?.orderOut(nil)
+            return
+        }
+        if bar == nil { makeBar(view) }
+        layoutBar(view.selection, screen)
+        bar?.orderFrontRegardless()
+        let area = view.selection, id = run
+        guard !isPreviewing, Preferences.captures != .image, latest?.area != area else { return }
+        isPreviewing = true
+        let read = read(area, screen)
+        Task { @MainActor in
+            let shot = try? await read.value
+            guard id == run, result == nil else { return }
+            isPreviewing = false
+            if let shot { light(shot, area, view) } else { latest = nil }
+            if view.selection != area { preview(view, screen) }
+        }
+    }
+
+    private func light(_ shot: Shot, _ area: NSRect, _ view: SelectionView) {
+        view.light(shot.reading.lines, in: area, outlined: !Self.isPlain(shot.image))
+        mark(shot.hasText ? Preferences.captures : .image, hasText: shot.hasText, view)
+    }
+
+    /// Shows in the bar what the capture keeps.
+    private func mark(_ kept: Captures, hasText: Bool, _ view: SelectionView) {
+        guard let icons else { return }
+        icons.text.isEnabled = hasText
+        icons.text.selected = kept != .image
+        icons.text.label = !hasText ? "No text" : kept == .image ? "Copy as text" : "Text copied"
+        icons.picture.selected = kept != .text
+        icons.picture.label = kept == .image ? "Image copied" : "Copy as image"
+        view.outline(kept == .text ? .white : Theme.coral)
     }
 
     private static func look() async throws -> SCShareableContent {
@@ -241,7 +312,10 @@ final class Capture {
         }
         var content = try await self.content?.value
         // The early list can miss this app, and then the dimming shows in the picture.
-        if content.map({ own($0).isEmpty }) ?? true { content = try await Self.look() }
+        if content.map({ own($0).isEmpty }) ?? true {
+            content = try await Self.look()
+            if let content { self.content = Task { content } }
+        }
         guard let content else { throw CaptureError.noDisplay }
         let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
         guard let display = content.displays.first(where: { $0.displayID == number }) else {
@@ -263,39 +337,56 @@ final class Capture {
 
     // MARK: Result
 
-    private func show(_ reading: Reading, _ image: CGImage, _ screen: NSScreen, _ view: SelectionView) throws {
-        let hasText = !reading.lines.isEmpty
-        Analytics.count(hasText ? "text_captured" : "image_captured")
-        let item = hasText ? try keep(.text(reading.text, app: "Screen")) : try keepImage(image)
-        if hasText { view.light(reading.lines, outlined: !Self.isPlain(image)) } else { view.showImage() }
-        view.peek()
+    private func show(_ shot: Shot, _ screen: NSScreen, _ view: SelectionView) throws {
+        let kept = shot.hasText ? Preferences.captures : .image
+        // The text comes last, so that it is on the pasteboard when both stay.
+        let picture = kept == .text ? nil : try keepImage(shot.image)
+        let text = kept == .image ? nil : try keep(.text(shot.reading.text, app: "Screen"))
+        if picture != nil { Analytics.count("image_captured") }
+        if text != nil { Analytics.count("text_captured") }
+        result = (shot, [picture, text].compactMap { $0 })
+        if text != nil { light(shot, view.selection, view) } else { mark(kept, hasText: shot.hasText, view) }
+        bar?.ignoresMouseEvents = false
+        watch()
+    }
 
+    /// Closes the result, and copies the other form when the person asks for it.
+    private func choose(_ form: Captures) {
+        guard let result else { return }
+        dismiss()
+        CATransaction.flush()
+        guard result.items.last?.kind == .image ? form == .text : form == .image else { return }
+        _ = attempt {
+            try form == .text ? keep(.text(result.shot.reading.text, app: "Screen")) : keepImage(result.shot.image)
+        }
+    }
+
+    private func makeBar(_ view: SelectionView) {
         let bar = OverlayPanel(.zero, level: 1)
         bar.hasShadow = true
+        bar.ignoresMouseEvents = true
         let icon = NSSize(width: 34, height: 34)
-        let text = PillButton("Text copied", image: Theme.symbol("text.alignleft", 15), icon: icon, radius: 8) {
-            [weak self] _ in
-            self?.dismiss()
+        let text = PillButton("Copy as text", image: Theme.symbol("text.alignleft", 15), icon: icon, radius: 8) {
+            [weak self] _ in self?.choose(.text)
         }
-        let picture = PillButton(
-            hasText ? "Copy as image" : "Image copied", image: Theme.symbol("photo", 15), icon: icon, radius: 8
-        ) { [weak self] _ in
-            self?.dismiss()
-            CATransaction.flush()
-            if hasText { _ = self?.attempt { try self?.keepImage(image) } }
+        let picture = PillButton("Copy as image", image: Theme.symbol("photo", 15), icon: icon, radius: 8) {
+            [weak self] _ in self?.choose(.image)
         }
         let group = PillButton("Add to group", image: Theme.symbol("folder", 15), icon: icon, radius: 8) {
             [weak self] me in
             self?.name(me, false)
-            self?.chooseGroup(for: item, me)
+            self?.chooseGroup(me)
         }
-        text.isHidden = !hasText
-        (hasText ? text : picture).selected = true
         for button in [text, picture, group] { button.hover = { [weak self] in self?.name($0, $1) } }
+        icons = (text, picture)
+        mark(Preferences.captures, hasText: true, view)
 
-        let stack = NSStackView(views: [text, picture, group])
+        let logo = NSImageView(image: Octopus.image(20))
+        logo.setAccessibilityElement(false)
+        let stack = NSStackView(views: [logo, text, picture, group])
         stack.spacing = 2
-        stack.edgeInsets = NSEdgeInsets(top: 3, left: 3, bottom: 3, right: 3)
+        stack.setCustomSpacing(8, after: logo)
+        stack.edgeInsets = NSEdgeInsets(top: 3, left: 10, bottom: 3, right: 3)
         let back = BarView()
         stack.translatesAutoresizingMaskIntoConstraints = false
         back.addSubview(stack)
@@ -307,11 +398,6 @@ final class Capture {
         ])
         bar.contentView = back
         self.bar = bar
-        layoutBar(view.selection, screen)
-        bar.alphaValue = 0
-        bar.ignoresMouseEvents = true
-        bar.orderFrontRegardless()
-        watch(view.selection.offsetBy(dx: screen.frame.minX, dy: screen.frame.minY))
     }
 
     private func layoutBar(_ selection: NSRect, _ screen: NSScreen) {
@@ -355,11 +441,12 @@ final class Capture {
 
     private var choosing = false
 
-    private func chooseGroup(for item: Item, _ button: PillButton) {
+    private func chooseGroup(_ button: PillButton) {
+        let items = result?.items ?? []
         let menu = NSMenu()
         func add(_ id: Int64) {
             dismiss()
-            _ = attempt { try store.setGroup(item.id, id) }
+            _ = attempt { try items.forEach { try store.setGroup($0.id, id) } }
         }
         for group in attempt({ try store.groups() }) ?? [] {
             menu.addItem(ActionItem(group.name, image: Theme.dot(group.color)) { add(group.id) })
@@ -376,29 +463,29 @@ final class Capture {
         quiet = Date(timeIntervalSinceNow: 0.8)
     }
 
-    /// The bar stays hidden until the pointer moves onto the selection.
+    /// How long the result shows while the pointer rests.
+    static var linger: TimeInterval = 1
     private var quiet = Date.distantPast
 
-    private func watch(_ selection: NSRect) {
-        let origin = System.mouse()
-        var moved = false
-        quiet = Date(timeIntervalSinceNow: 1.2)
+    /// A pointer that goes to the bar keeps the result open. One that goes away closes it.
+    private func watch() {
+        let origin = System.mouse(), start = Date()
+        var moved = false, last = CGFloat.infinity, nearest = CGFloat.infinity
+        quiet = start + Self.linger
         let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
             guard let self, let bar = self.bar, !self.choosing else { return }
             let mouse = System.mouse()
             if hypot(mouse.x - origin.x, mouse.y - origin.y) > 8 { moved = true }
-            let zone = selection.union(bar.frame).insetBy(dx: -4, dy: -4)
-            if moved, zone.contains(mouse) {
-                if bar.ignoresMouseEvents {
-                    bar.ignoresMouseEvents = false
-                    self.fade(bar, to: 1, 0.1)
-                    self.quiet = Date(timeIntervalSinceNow: 1.5)
-                }
-                // Only the bar keeps the result open, so a pointer left on the selection does not.
-                if bar.frame.insetBy(dx: -4, dy: -12).contains(mouse) {
-                    self.quiet = max(self.quiet, Date(timeIntervalSinceNow: 0.4))
-                }
+            let box = bar.frame.insetBy(dx: -4, dy: -12), now = Date()
+            let away = hypot(
+                max(box.minX - mouse.x, mouse.x - box.maxX, 0), max(box.minY - mouse.y, mouse.y - box.maxY, 0))
+            nearest = min(nearest, away)
+            if moved, away == 0 || away < last - 1 {
+                self.quiet = max(self.quiet, now + 0.3)
+            } else if away > nearest + 40 {
+                self.quiet = min(self.quiet, max(now + 0.15, start + 0.4))
             }
+            last = away
             if self.quiet < Date() {
                 self.timer?.invalidate()
                 self.timer = nil

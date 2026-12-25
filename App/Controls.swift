@@ -31,10 +31,7 @@ final class PillButton: NSButton {
         imagePosition = icon != nil ? .imageOnly : image == nil ? .noImage : .imageLeading
         imageHugsTitle = true
         self.image = image
-        if icon != nil {
-            toolTip = label
-            setAccessibilityLabel(label)
-        }
+        if icon != nil { toolTip = label }
         target = self
         action = #selector(fire)
         restyle()
@@ -46,6 +43,7 @@ final class PillButton: NSButton {
         contentTintColor = tint
         guard fixed == nil else {
             title = ""
+            setAccessibilityLabel(label)
             return
         }
         attributedTitle = NSAttributedString(

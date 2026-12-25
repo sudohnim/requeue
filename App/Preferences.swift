@@ -1,5 +1,8 @@
 import AppKit
 
+/// What a capture keeps.
+enum Captures: String { case text, image, both }
+
 enum Preferences {
     /// A test run sets this so that it does not touch the real history.
     static let home = ProcessInfo.processInfo.environment["REQUEUE_HOME"]
@@ -35,6 +38,17 @@ enum Preferences {
     static var captureShortcut: Shortcut {
         get { shortcut("captureShortcut", .capture) }
         set { set([Int(newValue.code), Int(newValue.modifiers)], "captureShortcut") }
+    }
+
+    static var captures: Captures {
+        get { defaults.string(forKey: "captures").flatMap(Captures.init) ?? .text }
+        set { set(newValue.rawValue, "captures") }
+    }
+
+    /// Off means that a card goes to the pasteboard only.
+    static var pastes: Bool {
+        get { defaults.object(forKey: "pastes") as? Bool ?? true }
+        set { set(newValue, "pastes") }
     }
 
     static var welcomed: Bool {
